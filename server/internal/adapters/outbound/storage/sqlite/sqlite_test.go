@@ -73,7 +73,7 @@ func TestProjectDB_OperationsAndSnapshots(t *testing.T) {
 	}
 
 	// 5. Snapshot handling
-	snap, err := log.GetLatestSnapshot()
+	snap, err := pdb.Snapshots().GetLatestSnapshot()
 	if err != nil {
 		t.Fatalf("GetLatestSnapshot failed: %v", err)
 	}
@@ -82,11 +82,11 @@ func TestProjectDB_OperationsAndSnapshots(t *testing.T) {
 	}
 
 	statePayload := []byte(`{"revision": 5, "timeline": {"name": "Test"}}`)
-	if err := log.SaveSnapshot(5, statePayload); err != nil {
+	if err := pdb.Snapshots().SaveSnapshot(5, statePayload); err != nil {
 		t.Fatalf("SaveSnapshot failed: %v", err)
 	}
 
-	snap, err = log.GetLatestSnapshot()
+	snap, err = pdb.Snapshots().GetLatestSnapshot()
 	if err != nil {
 		t.Fatalf("GetLatestSnapshot after save failed: %v", err)
 	}

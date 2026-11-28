@@ -12,9 +12,8 @@ import (
 	"time"
 
 	"server/internal/adapters/outbound/ffmpeg"
-	"server/internal/adapters/outbound/storage/catalog"
 	exportstorage "server/internal/adapters/outbound/storage/export"
-	"server/internal/adapters/outbound/storage/jsonl"
+	"server/benchmarks/legacy"
 	"server/internal/adapters/outbound/storage/sqlite"
 	"server/internal/app/collaboration"
 	appexport "server/internal/app/export"
@@ -58,7 +57,7 @@ func BenchmarkStorage_AppendSequential(b *testing.B) {
 	if err := os.WriteFile(logPath, nil, 0600); err != nil {
 		b.Fatalf("failed to create log file: %v", err)
 	}
-	repo := jsonl.JSONL{Path: logPath}
+	repo := &legacy.JSONL{Path: logPath}
 	payload := json.RawMessage(`{"name":"benchmark-title"}`)
 
 	b.ReportAllocs()
@@ -84,11 +83,14 @@ func BenchmarkStorage_AppendSequential(b *testing.B) {
 // append-only disk write with fsync, and new state generation.
 func BenchmarkStorage_CommitAuthor(b *testing.B) {
 	dir := b.TempDir()
-	cat := catalog.JSONCatalog{Path: filepath.Join(dir, "metadata.json")}
-	logRepo := jsonl.JSONL{Path: filepath.Join(dir, "operations.jsonl")}
+	pdb, err := sqlite.OpenProject(filepath.Join(dir, "project.db"))
+	if err != nil {
+		b.Fatalf("open project db: %v", err)
+	}
+	defer pdb.Close()
 	mockObj := &mockObjects{data: make(map[string]asset.ObjectInfo)}
 
-	svc, err := project.Open(cat, logRepo, mockObj, 1024*1024)
+	svc, err := project.Open(pdb.Catalog(), pdb.Log(), pdb.Snapshots(), mockObj, 1024*1024)
 	if err != nil {
 		b.Fatalf("failed to open project service: %v", err)
 	}
@@ -125,8 +127,8 @@ func BenchmarkStorage_ReplayHydration(b *testing.B) {
 			metaPath := filepath.Join(dir, "metadata.json")
 			logPath := filepath.Join(dir, "operations.jsonl")
 
-			cat := catalog.JSONCatalog{Path: metaPath}
-			logRepo := jsonl.JSONL{Path: logPath}
+			cat := &legacy.JSONCatalog{Path: metaPath}
+			logRepo := &legacy.JSONL{Path: logPath}
 			mockObj := &mockObjects{data: make(map[string]asset.ObjectInfo)}
 
 			// Save metadata
@@ -173,7 +175,7 @@ func BenchmarkStorage_ReplayHydration(b *testing.B) {
 			b.ResetTimer()
 
 			for i := 0; i < b.N; i++ {
-				svc, err := project.Open(cat, logRepo, mockObj, 1024*1024)
+				svc, err := project.Open(cat, logRepo, nil, mockObj, 1024*1024)
 				if err != nil {
 					b.Fatalf("open project failed: %v", err)
 				}
@@ -259,7 +261,7 @@ func BenchmarkSQLite_SnapshotHydration(b *testing.B) {
 				"revision": uint64(depth),
 				"timeline": timeline.Timeline{Name: fmt.Sprintf("Title %d", depth)},
 			})
-			if err := pdb.Log().SaveSnapshot(uint64(depth), snapPayload); err != nil {
+			if err := pdb.Snapshots().SaveSnapshot(uint64(depth), snapPayload); err != nil {
 				b.Fatalf("save snapshot failed: %v", err)
 			}
 
@@ -267,7 +269,7 @@ func BenchmarkSQLite_SnapshotHydration(b *testing.B) {
 			b.ResetTimer()
 
 			for i := 0; i < b.N; i++ {
-				svc, err := project.Open(pdb.Catalog(), pdb.Log(), mockObj, 1024*1024)
+				svc, err := project.Open(pdb.Catalog(), pdb.Log(), pdb.Snapshots(), mockObj, 1024*1024)
 				if err != nil {
 					b.Fatalf("open project failed: %v", err)
 				}

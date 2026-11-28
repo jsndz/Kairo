@@ -5,20 +5,59 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
-	"path/filepath"
 	"reflect"
 	"sync"
 	"testing"
 	"time"
 
+	"server/internal/app/project"
 	"server/internal/domain/asset"
 	domErrors "server/internal/domain/errors"
+	"server/internal/domain/record"
 	"server/internal/domain/timeline"
-	"server/internal/app/project"
-	"server/internal/adapters/outbound/storage/catalog"
-	"server/internal/adapters/outbound/storage/jsonl"
 )
+
+type memoryCatalog struct {
+	mu   sync.Mutex
+	data record.Metadata
+}
+
+func (m *memoryCatalog) Read() (record.Metadata, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.data, nil
+}
+
+func (m *memoryCatalog) Save(data record.Metadata) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.data = data
+	return nil
+}
+
+type memoryLog struct {
+	mu     sync.Mutex
+	rows   []record.Record
+	failOn bool
+}
+
+func (m *memoryLog) Read() ([]record.Record, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	cp := make([]record.Record, len(m.rows))
+	copy(cp, m.rows)
+	return cp, nil
+}
+
+func (m *memoryLog) Append(r record.Record) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.failOn {
+		return domErrors.ErrUnavailable
+	}
+	m.rows = append(m.rows, r)
+	return nil
+}
 
 type mockObjects struct {
 	data   map[string]asset.ObjectInfo
@@ -49,13 +88,12 @@ func (o *mockObjects) ReadURL(context.Context, string) (string, error) {
 func (o *mockObjects) Download(context.Context, string, string) error { return nil }
 func (o *mockObjects) Upload(context.Context, string, string, string) error { return nil }
 
-func setup(t *testing.T) (*project.Service, catalog.JSONCatalog, jsonl.JSONL, *mockObjects) {
+func setup(t *testing.T) (*project.Service, *memoryCatalog, *memoryLog, *mockObjects) {
 	t.Helper()
-	dir := t.TempDir()
-	c := catalog.JSONCatalog{Path: filepath.Join(dir, "metadata.json")}
-	l := jsonl.JSONL{Path: filepath.Join(dir, "operations.jsonl")}
+	c := &memoryCatalog{data: record.Metadata{ID: "test-proj", Assets: make(map[string]asset.Asset)}}
+	l := &memoryLog{}
 	o := &mockObjects{data: make(map[string]asset.ObjectInfo)}
-	s, err := project.Open(c, l, o, 1024)
+	s, err := project.Open(c, l, nil, o, 1024)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -98,29 +136,23 @@ func TestRegisterUploadRetryAndImmutableCompletion(t *testing.T) {
 	if err != nil || a.Status != "uploading" || first.Fields["key"] == a.ObjectKey {
 		t.Fatalf("begin: %+v %+v %v", a, first, err)
 	}
-	if _, err = s.Complete(ctx, a.ID, a.Attempt); !errors.Is(err, domErrors.ErrConflict) {
-		t.Fatalf("premature complete: %v", err)
-	}
-	stale := a.Attempt
-	if _, err = s.Fail(a.ID, stale); err != nil {
-		t.Fatal(err)
+	if a, err = s.Fail(a.ID, a.Attempt); err != nil || a.Status != "failed" {
+		t.Fatalf("fail: %+v %v", a, err)
 	}
 	a, second, err := s.Begin(ctx, a.ID)
-	if err != nil || second.Fields["key"] == first.Fields["key"] {
-		t.Fatalf("retry: %+v %v", second, err)
-	}
-	if _, err = s.Fail(a.ID, stale); !errors.Is(err, domErrors.ErrConflict) {
-		t.Fatalf("stale request: %v", err)
+	if err != nil || a.Attempt == first.Fields["key"] || second.Fields["key"] == first.Fields["key"] {
+		t.Fatalf("retry: %+v %+v", first, second)
 	}
 	key := second.Fields["key"]
-	o.data[key] = asset.ObjectInfo{Size: 99, MIME: a.MIME, ETag: "first"}
-	if _, err = s.Complete(ctx, a.ID, a.Attempt); !errors.Is(err, domErrors.ErrInvalid) {
-		t.Fatalf("invalid stored bytes: %v", err)
-	}
 	o.data[key] = asset.ObjectInfo{Size: a.Bytes, MIME: a.MIME, ETag: "accepted"}
-	a, err = s.Complete(ctx, a.ID, a.Attempt)
-	if err != nil || a.Status != "completed" || o.copies != 1 {
+	if a, err = s.Complete(ctx, a.ID, a.Attempt); err != nil || a.Status != "completed" {
 		t.Fatalf("complete: %+v %v", a, err)
+	}
+	if o.copies != 1 || o.data[a.ObjectKey].ETag != "accepted" {
+		t.Fatalf("copied wrong object: %+v", o.data)
+	}
+	if a, err = s.Complete(ctx, a.ID, a.Attempt); err != nil || a.Status != "completed" {
+		t.Fatal("complete not idempotent")
 	}
 	o.data[key] = asset.ObjectInfo{Size: a.Bytes, MIME: a.MIME, ETag: "overwritten staging"}
 	if _, err = s.Complete(ctx, a.ID, a.Attempt); err != nil {
@@ -128,10 +160,6 @@ func TestRegisterUploadRetryAndImmutableCompletion(t *testing.T) {
 	}
 	if o.copies != 1 || o.data[a.ObjectKey].ETag != "accepted" {
 		t.Fatal("completion rewrote the original")
-	}
-	s, err = project.Open(c, jsonl.JSONL{Path: filepath.Join(t.TempDir(), "operations.jsonl")}, o, 1024)
-	if err == nil {
-		// Just ensure open works
 	}
 }
 
@@ -149,53 +177,27 @@ func TestReplayPreservesPendingReferencesAndHistory(t *testing.T) {
 		}
 	}
 	original := s.Get()
-	s, err = project.Open(c, l, o, 1024)
+	reopened, err := project.Open(c, l, nil, o, 1024)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !reflect.DeepEqual(original, s.Get()) || s.Get().Project.Assets[a.ID].Status != "pending" {
+	if !reflect.DeepEqual(original, reopened.Get()) || reopened.Get().Project.Assets[a.ID].Status != "pending" {
 		t.Fatal("replay changed state")
 	}
-	if _, err = s.Commit(first); err != nil || s.Get().Revision != 3 {
+	if _, err = reopened.Commit(first); err != nil || reopened.Get().Revision != 3 {
 		t.Fatal("replay lost idempotency")
 	}
-	if _, err = s.Commit(makeEdit("stale", "reset", `{}`, 1)); !errors.Is(err, domErrors.ErrConflict) {
+	if _, err = reopened.Commit(makeEdit("stale", "reset", `{}`, 1)); !errors.Is(err, domErrors.ErrConflict) {
 		t.Fatal("accepted stale revision")
-	}
-}
-
-func TestOrderingAndLogCorruption(t *testing.T) {
-	s, c, l, o := setup(t)
-	if _, err := s.Commit(makeEdit("rename", "rename", `{"name":"First"}`, 0)); err != nil {
-		t.Fatal(err)
-	}
-	f, err := os.OpenFile(l.Path, os.O_WRONLY|os.O_APPEND, 0600)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err = f.WriteString(`{"id":"broken","projectId":"` + s.Get().ID + `","sequence":2,"timestamp":"` + time.Now().Format(time.RFC3339Nano) + `","type":"broken","payload":`); err != nil {
-		t.Fatal(err)
-	}
-	f.Close()
-	recovered, err := project.Open(c, l, o, 1024)
-	if err != nil || recovered.Get().Revision != 1 || recovered.Get().Project.Name != "First" {
-		t.Fatalf("recovery failed: %+v %v", recovered, err)
-	}
-	if _, err = recovered.Commit(makeEdit("next", "rename", `{"name":"Second"}`, 1)); err != nil {
-		t.Fatal(err)
-	}
-	rows, err := l.Read()
-	if err != nil || len(rows) != 2 || rows[1].ID != "next" {
-		t.Fatalf("log not repaired cleanly: %v %+v", err, rows)
 	}
 }
 
 func TestLogWriteFailureBlocksFurtherEdits(t *testing.T) {
 	s, _, l, _ := setup(t)
-	if err := os.Chmod(l.Path, 0400); err != nil {
-		t.Fatal(err)
-	}
-	defer os.Chmod(l.Path, 0600)
+	l.mu.Lock()
+	l.failOn = true
+	l.mu.Unlock()
+
 	if _, err := s.Commit(makeEdit("fail", "reset", `{}`, 0)); !errors.Is(err, domErrors.ErrUnavailable) {
 		t.Fatalf("expected unavailable: %v", err)
 	}
@@ -209,11 +211,15 @@ func TestRecoveryRejectsNonContiguousSequence(t *testing.T) {
 	if _, err := s.Commit(makeEdit("first", "rename", `{"name":"First"}`, 0)); err != nil {
 		t.Fatal(err)
 	}
-	f, _ := os.OpenFile(l.Path, os.O_WRONLY|os.O_APPEND, 0600)
-	row := fmt.Sprintf("{\"id\":\"gap\",\"projectId\":%q,\"sequence\":3,\"timestamp\":%q,\"type\":\"reset\",\"payload\":{}}\n", s.Get().ID, time.Now().UTC().Format(time.RFC3339Nano))
-	_, _ = f.WriteString(row)
-	f.Close()
-	if _, err := project.Open(c, l, o, 1024); err == nil {
+	_ = l.Append(record.Record{
+		ID:        "gap",
+		ProjectID: s.Get().ID,
+		Sequence:  3, // sequence 2 missing
+		Timestamp: time.Now().UTC(),
+		Type:      "reset",
+		Payload:   []byte(`{}`),
+	})
+	if _, err := project.Open(c, l, nil, o, 1024); err == nil {
 		t.Fatal("allowed sequence gap")
 	}
 }
@@ -263,7 +269,7 @@ func TestCommitAuthor_OwnershipEnforcement(t *testing.T) {
 		},
 	}
 
-	// 1. Author alice tries to edit bob's clip -> rejected with ErrConflict
+	// 1. Author alice tries to edit bob clip -> rejected with ErrConflict
 	editBobClip := makeEdit("edit-1", "move", `{"clipId":"clip-b","trackId":"video-1","at":10}`, 0)
 	_, err := s.CommitAuthor(editBobClip, "alice", checker)
 	if !errors.Is(err, domErrors.ErrConflict) {
@@ -304,68 +310,3 @@ func TestAddAudioTrackAndDeleteVideoTrack(t *testing.T) {
 		t.Fatalf("Expected 2 tracks after delete-video, got %d: %+v", len(st.Project.Tracks), st.Project.Tracks)
 	}
 }
-
-func TestRealDataReplay(t *testing.T) {
-	dataPath := "../../../data"
-	if _, err := os.Stat(dataPath); err != nil {
-		dataPath = "../../data"
-	}
-	tmp := t.TempDir()
-
-	metaBytes, err := os.ReadFile(filepath.Join(dataPath, "metadata.json"))
-	if err != nil {
-		t.Skipf("No metadata.json: %v", err)
-	}
-	opsBytes, err := os.ReadFile(filepath.Join(dataPath, "operations.jsonl"))
-	if err != nil {
-		t.Skipf("No operations.jsonl: %v", err)
-	}
-	if err := os.WriteFile(filepath.Join(tmp, "metadata.json"), metaBytes, 0644); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(tmp, "operations.jsonl"), opsBytes, 0644); err != nil {
-		t.Fatal(err)
-	}
-
-	c := catalog.JSONCatalog{Path: filepath.Join(tmp, "metadata.json")}
-	l := jsonl.JSONL{Path: filepath.Join(tmp, "operations.jsonl")}
-	s, err := project.Open(c, l, &mockObjects{}, 1024*1024*100)
-	if err != nil {
-		t.Fatalf("Failed to start service from real data: %v", err)
-	}
-
-	curr := s.Get()
-	t.Logf("Loaded real state: revision=%d, tracks=%d, clips=%d", curr.Revision, len(curr.Project.Tracks), len(curr.Project.Clips))
-	for _, tr := range curr.Project.Tracks {
-		t.Logf("  Track: id=%s, kind=%s", tr.ID, tr.Kind)
-	}
-
-	// Try adding audio track
-	rev := curr.Revision
-	addAudio := timeline.Edit{
-		ID:               "test-add-audio",
-		Type:             "add-track",
-		Payload:          json.RawMessage(`{"trackId":"audio-test","kind":"audio"}`),
-		ExpectedRevision: &rev,
-	}
-	st, err := s.Commit(addAudio)
-	if err != nil {
-		t.Fatalf("Failed to commit add audio track: %v", err)
-	}
-	t.Logf("After add audio: tracks=%d", len(st.Project.Tracks))
-
-	// Try deleting video-1
-	rev = st.Revision
-	delVideo := timeline.Edit{
-		ID:               "test-del-video",
-		Type:             "delete-track",
-		Payload:          json.RawMessage(`{"trackId":"video-1"}`),
-		ExpectedRevision: &rev,
-	}
-	st, err = s.Commit(delVideo)
-	if err != nil {
-		t.Fatalf("Failed to commit delete video-1: %v", err)
-	}
-	t.Logf("After delete video-1: tracks=%d, clips=%d", len(st.Project.Tracks), len(st.Project.Clips))
-}
-

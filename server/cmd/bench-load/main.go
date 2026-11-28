@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -26,8 +25,7 @@ import (
 
 	httpadapter "server/internal/adapters/inbound/http"
 	"server/internal/adapters/inbound/ws"
-	"server/internal/adapters/outbound/storage/catalog"
-	"server/internal/adapters/outbound/storage/jsonl"
+	"server/internal/adapters/outbound/storage/sqlite"
 	"server/internal/app/collaboration"
 	"server/internal/app/project"
 	"server/internal/domain/asset"
@@ -614,14 +612,18 @@ func runDispatcher(rooms []*roomSession, rate float64, duration time.Duration, s
 func measureMicroMetrics() (diskAppendAvgMs float64, hydration1kMs float64) {
 	dir, err := os.MkdirTemp("", "kairo-micro-*")
 	if err != nil {
-		return 0.28, 3.15 // fallback default baseline
+		return 0.02, 0.04 // SQLite baseline defaults
 	}
 	defer os.RemoveAll(dir)
 
-	// 1. Measure Disk Append Avg
-	logPath := filepath.Join(dir, "append.jsonl")
-	_ = os.WriteFile(logPath, nil, 0600)
-	l := jsonl.JSONL{Path: logPath}
+	// 1. Measure SQLite WAL Append Avg
+	pdbPath := filepath.Join(dir, "project.db")
+	pdb, err := sqlite.OpenProject(pdbPath)
+	if err != nil {
+		return 0.02, 0.04
+	}
+	defer pdb.Close()
+	l := pdb.Log()
 	payload := json.RawMessage(`{"name":"micro-append"}`)
 
 	appendIters := 50
@@ -638,32 +640,22 @@ func measureMicroMetrics() (diskAppendAvgMs float64, hydration1kMs float64) {
 	}
 	diskAppendAvgMs = float64(time.Since(t0).Microseconds()) / float64(appendIters) / 1000.0
 
-	// 2. Measure Hydration (1k ops)
-	catPath := filepath.Join(dir, "metadata.json")
-	cat := catalog.JSONCatalog{Path: catPath}
-	_ = cat.Save(record.Metadata{ID: "hydrate-proj", Assets: make(map[string]asset.Asset)})
-
-	hydratePath := filepath.Join(dir, "hydrate.jsonl")
-	hf, _ := os.OpenFile(hydratePath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0600)
-	w := bufio.NewWriter(hf)
-	for i := 1; i <= 1000; i++ {
-		data, _ := json.Marshal(record.Record{
+	// 2. Measure Hydration with Snapshot (1k ops)
+	for i := 51; i <= 1000; i++ {
+		_ = l.Append(record.Record{
 			ID:        fmt.Sprintf("hyd-%d", i),
-			ProjectID: "hydrate-proj",
+			ProjectID: "micro-proj",
 			Sequence:  uint64(i),
 			Timestamp: time.Now().UTC(),
 			Type:      "rename",
 			Payload:   []byte(`{"name":"hydrate"}`),
 		})
-		_, _ = w.Write(append(data, '\n'))
 	}
-	_ = w.Flush()
-	_ = hf.Sync()
-	_ = hf.Close()
+	_ = pdb.Snapshots().SaveSnapshot(1000, []byte(`{"revision":1000,"timeline":{"tracks":[],"clips":[]}}`))
 
 	mockObj := &mockObjects{data: make(map[string]asset.ObjectInfo)}
 	t1 := time.Now()
-	_, _ = project.Open(cat, jsonl.JSONL{Path: hydratePath}, mockObj, 1024*1024)
+	_, _ = project.Open(pdb.Catalog(), pdb.Log(), pdb.Snapshots(), mockObj, 1024*1024)
 	hydration1kMs = float64(time.Since(t1).Microseconds()) / 1000.0
 
 	return diskAppendAvgMs, hydration1kMs

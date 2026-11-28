@@ -13,8 +13,7 @@ import (
 	"github.com/gorilla/websocket"
 
 	"server/internal/adapters/inbound/ws"
-	"server/internal/adapters/outbound/storage/catalog"
-	"server/internal/adapters/outbound/storage/jsonl"
+	"server/internal/adapters/outbound/storage/sqlite"
 	"server/internal/app/collaboration"
 	"server/internal/app/project"
 	"server/internal/domain/asset"
@@ -58,10 +57,13 @@ func (m *testProjectManager) Touch(id string)                             {}
 func setupTestHub(t *testing.T) (*ws.Hub, *httptest.Server) {
 	t.Helper()
 	dir := t.TempDir()
-	cat := catalog.JSONCatalog{Path: filepath.Join(dir, "metadata.json")}
-	log := jsonl.JSONL{Path: filepath.Join(dir, "operations.jsonl")}
+	pdb, err := sqlite.OpenProject(filepath.Join(dir, "project.db"))
+	if err != nil {
+		t.Fatalf("OpenProject: %v", err)
+	}
+	t.Cleanup(func() { _ = pdb.Close() })
 
-	svc, err := project.Open(cat, log, mockObjects{}, 10<<20)
+	svc, err := project.Open(pdb.Catalog(), pdb.Log(), pdb.Snapshots(), mockObjects{}, 10<<20)
 	if err != nil {
 		t.Fatalf("Open service: %v", err)
 	}

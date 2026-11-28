@@ -111,7 +111,7 @@ func (m *Manager) Create(ctx context.Context, name string) (record.ProjectMetada
 		return record.ProjectMetadata{}, nil, fmt.Errorf("initialize project metadata: %w", err)
 	}
 
-	svc, err := Open(pdb.Catalog(), pdb.Log(), m.objects, m.maxUpload)
+	svc, err := Open(pdb.Catalog(), pdb.Log(), pdb.Snapshots(), m.objects, m.maxUpload)
 	if err != nil {
 		_ = pdb.Close()
 		return record.ProjectMetadata{}, nil, fmt.Errorf("open new project: %w", err)
@@ -174,7 +174,7 @@ func (m *Manager) Get(ctx context.Context, id string) (ports.ProjectInstance, er
 		return nil, fmt.Errorf("load project db %q: %w", id, err)
 	}
 
-	svc, err := Open(pdb.Catalog(), pdb.Log(), m.objects, m.maxUpload)
+	svc, err := Open(pdb.Catalog(), pdb.Log(), pdb.Snapshots(), m.objects, m.maxUpload)
 	if err != nil {
 		_ = pdb.Close()
 		return nil, fmt.Errorf("load project %q from disk: %w", id, err)

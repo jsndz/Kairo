@@ -15,17 +15,18 @@ import (
 
 var (
 	_ ports.OperationLogRepository = (*OperationLog)(nil)
-	_ ports.SnapshotRepository     = (*OperationLog)(nil)
 	_ record.DeltaLogReader        = (*OperationLog)(nil)
+	_ ports.SnapshotRepository     = (*SnapshotStore)(nil)
 	_ ports.CatalogRepository      = (*AssetCatalog)(nil)
 )
 
 // ProjectDB manages the embedded SQLite database for a single project.
 type ProjectDB struct {
-	db   *sql.DB
-	path string
-	log  *OperationLog
-	cat  *AssetCatalog
+	db        *sql.DB
+	path      string
+	log       *OperationLog
+	snapshots *SnapshotStore
+	cat       *AssetCatalog
 }
 
 // OpenProject opens or initializes a project database at dbPath.
@@ -40,6 +41,7 @@ func OpenProject(dbPath string) (*ProjectDB, error) {
 		path: dbPath,
 	}
 	p.log = &OperationLog{db: db}
+	p.snapshots = &SnapshotStore{db: db}
 	p.cat = &AssetCatalog{db: db}
 
 	if err := p.initSchema(); err != nil {
@@ -98,9 +100,14 @@ func (p *ProjectDB) DB() *sql.DB {
 	return p.db
 }
 
-// Log returns the operation log and snapshot adapter.
+// Log returns the operation log adapter.
 func (p *ProjectDB) Log() *OperationLog {
 	return p.log
+}
+
+// Snapshots returns the materialized state checkpoint adapter.
+func (p *ProjectDB) Snapshots() *SnapshotStore {
+	return p.snapshots
 }
 
 // Catalog returns the project metadata and asset catalog adapter.
@@ -190,9 +197,14 @@ func (l *OperationLog) Append(rec record.Record) error {
 	return nil
 }
 
+// SnapshotStore manages materialized timeline state checkpoints in SQLite.
+type SnapshotStore struct {
+	db *sql.DB
+}
+
 // GetLatestSnapshot fetches the highest sequence snapshot, if one exists.
-func (l *OperationLog) GetLatestSnapshot() (*record.Snapshot, error) {
-	row := l.db.QueryRow("SELECT sequence, state, created_at FROM snapshots ORDER BY sequence DESC LIMIT 1")
+func (s *SnapshotStore) GetLatestSnapshot() (*record.Snapshot, error) {
+	row := s.db.QueryRow("SELECT sequence, state, created_at FROM snapshots ORDER BY sequence DESC LIMIT 1")
 	var seq uint64
 	var stateStr string
 	var createdAt time.Time
@@ -211,8 +223,8 @@ func (l *OperationLog) GetLatestSnapshot() (*record.Snapshot, error) {
 }
 
 // SaveSnapshot persists a materialized state checkpoint.
-func (l *OperationLog) SaveSnapshot(sequence uint64, state []byte) error {
-	_, err := l.db.Exec(
+func (s *SnapshotStore) SaveSnapshot(sequence uint64, state []byte) error {
+	_, err := s.db.Exec(
 		"INSERT OR REPLACE INTO snapshots (sequence, state, created_at) VALUES (?, ?, ?)",
 		sequence, string(state), time.Now().UTC(),
 	)

@@ -28,6 +28,7 @@ type Service struct {
 	meta            record.Metadata
 	catalog         ports.CatalogRepository
 	log             ports.OperationLogRepository
+	snapshots       ports.SnapshotRepository
 	objects         ports.ObjectStore
 	byID            map[string]record.Record
 	hist            history.History
@@ -38,10 +39,11 @@ type Service struct {
 }
 
 // Open loads metadata and replays the operation log.
-func Open(catalog ports.CatalogRepository, log ports.OperationLogRepository, objects ports.ObjectStore, maxUpload int64) (*Service, error) {
+func Open(catalog ports.CatalogRepository, log ports.OperationLogRepository, snapshots ports.SnapshotRepository, objects ports.ObjectStore, maxUpload int64) (*Service, error) {
 	s := &Service{
 		catalog:   catalog,
 		log:       log,
+		snapshots: snapshots,
 		objects:   objects,
 		byID:      make(map[string]record.Record),
 		hist:      history.New(timeline.Empty()),
@@ -50,8 +52,8 @@ func Open(catalog ports.CatalogRepository, log ports.OperationLogRepository, obj
 
 	// 1. Check for materialized snapshot (O(1) fast hydration)
 	var snapSeq uint64
-	if snapRepo, ok := log.(ports.SnapshotRepository); ok {
-		snap, err := snapRepo.GetLatestSnapshot()
+	if s.snapshots != nil {
+		snap, err := s.snapshots.GetLatestSnapshot()
 		if err == nil && snap != nil && snap.Sequence > 0 {
 			var snapState struct {
 				Revision uint64            `json:"revision"`
@@ -212,16 +214,14 @@ func (s *Service) Close() error {
 	defer s.mu.Unlock()
 
 	// 1. Save final snapshot if new operations were committed
-	if s.revision > s.lastSnapshotRev {
-		if snapRepo, ok := s.log.(ports.SnapshotRepository); ok {
-			snapPayload, err := json.Marshal(map[string]any{
-				"revision": s.revision,
-				"timeline": s.hist.Current,
-			})
-			if err == nil {
-				_ = snapRepo.SaveSnapshot(s.revision, snapPayload)
-				s.lastSnapshotRev = s.revision
-			}
+	if s.revision > s.lastSnapshotRev && s.snapshots != nil {
+		snapPayload, err := json.Marshal(map[string]any{
+			"revision": s.revision,
+			"timeline": s.hist.Current,
+		})
+		if err == nil {
+			_ = s.snapshots.SaveSnapshot(s.revision, snapPayload)
+			s.lastSnapshotRev = s.revision
 		}
 	}
 
@@ -316,16 +316,14 @@ func (s *Service) Commit(e timeline.Edit) (ports.State, error) {
 	s.accept(row, nextHistory)
 
 	// Check if periodic snapshot checkpoint is due (every 500 operations)
-	if s.revision-s.lastSnapshotRev >= 500 {
-		if snapRepo, ok := s.log.(ports.SnapshotRepository); ok {
-			snapPayload, err := json.Marshal(map[string]any{
-				"revision": s.revision,
-				"timeline": s.hist.Current,
-			})
-			if err == nil {
-				_ = snapRepo.SaveSnapshot(s.revision, snapPayload)
-				s.lastSnapshotRev = s.revision
-			}
+	if s.revision-s.lastSnapshotRev >= 500 && s.snapshots != nil {
+		snapPayload, err := json.Marshal(map[string]any{
+			"revision": s.revision,
+			"timeline": s.hist.Current,
+		})
+		if err == nil {
+			_ = s.snapshots.SaveSnapshot(s.revision, snapPayload)
+			s.lastSnapshotRev = s.revision
 		}
 	}
 

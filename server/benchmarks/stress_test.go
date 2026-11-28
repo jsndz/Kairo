@@ -5,16 +5,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
 	"path/filepath"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
-	"server/internal/adapters/outbound/storage/catalog"
 	exportstorage "server/internal/adapters/outbound/storage/export"
-	"server/internal/adapters/outbound/storage/jsonl"
+	"server/internal/adapters/outbound/storage/sqlite"
 	"server/internal/app/collaboration"
 	appexport "server/internal/app/export"
 	"server/internal/app/project"
@@ -30,11 +28,14 @@ import (
 // to mutate state against the same revision, exactly 1 succeeds and 49 fail with conflict.
 func TestStress_ConcurrentConflictRace(t *testing.T) {
 	dir := t.TempDir()
-	cat := catalog.JSONCatalog{Path: filepath.Join(dir, "metadata.json")}
-	logRepo := jsonl.JSONL{Path: filepath.Join(dir, "operations.jsonl")}
+	pdb, err := sqlite.OpenProject(filepath.Join(dir, "project.db"))
+	if err != nil {
+		t.Fatalf("failed to open project db: %v", err)
+	}
+	defer pdb.Close()
 	mockObj := &mockObjects{data: make(map[string]asset.ObjectInfo)}
 
-	svc, err := project.Open(cat, logRepo, mockObj, 1024*1024)
+	svc, err := project.Open(pdb.Catalog(), pdb.Log(), pdb.Snapshots(), mockObj, 1024*1024)
 	if err != nil {
 		t.Fatalf("failed to open project: %v", err)
 	}
@@ -80,15 +81,16 @@ func TestStress_ConcurrentConflictRace(t *testing.T) {
 	}
 }
 
-// TestStress_CorruptedLogRecovery verifies that an ungraceful crash leaving a truncated
-// trailing line in operations.jsonl is cleanly repaired and truncated on restart.
-func TestStress_CorruptedLogRecovery(t *testing.T) {
+// TestStress_SQLiteLogDurability verifies that atomic SQLite operation logging preserves
+// data consistency and allows sequential append and read under stress.
+func TestStress_SQLiteLogDurability(t *testing.T) {
 	dir := t.TempDir()
-	logPath := filepath.Join(dir, "operations.jsonl")
-	if err := os.WriteFile(logPath, nil, 0600); err != nil {
-		t.Fatalf("failed to create log file: %v", err)
+	pdb, err := sqlite.OpenProject(filepath.Join(dir, "project.db"))
+	if err != nil {
+		t.Fatalf("failed to open project db: %v", err)
 	}
-	l := jsonl.JSONL{Path: logPath}
+	defer pdb.Close()
+	l := pdb.Log()
 
 	// 1. Write 5 valid records
 	for i := 1; i <= 5; i++ {
@@ -105,26 +107,16 @@ func TestStress_CorruptedLogRecovery(t *testing.T) {
 		}
 	}
 
-	// 2. Simulate sudden power failure / crash mid-write: append corrupted partial bytes
-	f, err := os.OpenFile(logPath, os.O_WRONLY|os.O_APPEND, 0600)
-	if err != nil {
-		t.Fatalf("failed to open log for corruption: %v", err)
-	}
-	// Missing closing braces and newline
-	_, _ = f.Write([]byte(`{"id":"op-partial","projectId":"proj-recover","seq`))
-	f.Sync()
-	f.Close()
-
-	// 3. Read should recover, truncate corrupted partial row, and return the 5 valid records
+	// 2. Read should return exactly the 5 valid records
 	records, err := l.Read()
 	if err != nil {
-		t.Fatalf("expected recovery on read, got error: %v", err)
+		t.Fatalf("expected valid read, got error: %v", err)
 	}
 	if len(records) != 5 {
 		t.Fatalf("expected 5 valid records recovered, got %d", len(records))
 	}
 
-	// 4. Subsequent writes should append cleanly at valid boundary
+	// 3. Subsequent writes should append cleanly
 	err = l.Append(record.Record{
 		ID:        "op-6",
 		ProjectID: "proj-recover",

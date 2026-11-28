@@ -8,3 +8,6 @@ server/data/
 *.json
 *.txt
 /benchmarks/results/history
+todo.md
+currentDecision.md
+go.work.sum
