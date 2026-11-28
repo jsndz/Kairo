@@ -96,6 +96,20 @@ func (m *mockProjectService) CommitAuthor(edit timeline.Edit, _ string, _ ports.
 	return m.Commit(edit)
 }
 
+func (m *mockProjectService) UndoAuthor(_ string, _ ports.OwnershipChecker) (ports.State, timeline.Edit, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.state.Revision++
+	return m.state, timeline.Edit{}, nil
+}
+
+func (m *mockProjectService) RedoAuthor(_ string, _ ports.OwnershipChecker) (ports.State, timeline.Edit, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.state.Revision++
+	return m.state, timeline.Edit{}, nil
+}
+
 func TestRoomSession_Capacity(t *testing.T) {
 	emitter := newMockEmitter()
 	svc := newMockProjectService()
@@ -254,5 +268,72 @@ func TestRoomSession_GracePeriodReclaim(t *testing.T) {
 	// Locks should be released
 	if _, ok := session.Ownership().GetOwner("clip-x"); ok {
 		t.Fatal("expected clip-x ownership to be released after grace period")
+	}
+}
+
+func TestRoomSession_IdleAutoTakeoverAndPreservation(t *testing.T) {
+	emitter := newMockEmitter()
+	svc := newMockProjectService()
+	session := collaboration.NewRoomSession("room-1", svc, emitter)
+	session.Ownership().SetIdleThreshold(20 * time.Millisecond)
+	session.SetResponseTimeout(30 * time.Millisecond)
+
+	_ = session.Join("c1")
+	_ = session.Join("c2")
+
+	// c1 claims clip-1 and clip-2
+	session.HandleMessage("c1", collaboration.InMessage{
+		Type:    "claim_request",
+		ReqID:   "r1",
+		ClipIDs: []string{"clip-1", "clip-2"},
+	})
+
+	// c1 explicitly preserves clip-2
+	pres := true
+	session.HandleMessage("c1", collaboration.InMessage{
+		Type:      "preserve_request",
+		ReqID:     "p1",
+		ClipID:    "clip-2",
+		Preserved: &pres,
+	})
+
+	// Wait for c1 to become idle (> 20ms)
+	time.Sleep(25 * time.Millisecond)
+
+	// c2 requests clip-2 (preserved, idle) and clip-1 (not preserved, idle)
+	session.HandleMessage("c2", collaboration.InMessage{
+		Type:   "permission_request",
+		ReqID:  "req-preserved",
+		ClipID: "clip-2",
+	})
+	session.HandleMessage("c2", collaboration.InMessage{
+		Type:   "permission_request",
+		ReqID:  "req-idle",
+		ClipID: "clip-1",
+	})
+
+	time.Sleep(50 * time.Millisecond)
+
+	if owner, ok := session.Ownership().GetOwner("clip-1"); !ok || owner != "c2" {
+		t.Fatalf("expected clip-1 to auto-transfer to c2 after idle timeout, got %s (ok=%v)", owner, ok)
+	}
+	if owner, _ := session.Ownership().GetOwner("clip-2"); owner != "c1" {
+		t.Fatalf("expected preserved clip-2 NOT to auto-transfer while c1 is idle, got %s", owner)
+	}
+
+	// c2 requests preserved clip-2 again, and c1 explicitly approves -> should transfer!
+	session.HandleMessage("c2", collaboration.InMessage{
+		Type:   "permission_request",
+		ReqID:  "req-preserved-manual",
+		ClipID: "clip-2",
+	})
+	approved := true
+	session.HandleMessage("c1", collaboration.InMessage{
+		Type:     "permission_response",
+		ReqID:    "req-preserved-manual",
+		Approved: &approved,
+	})
+	if owner, _ := session.Ownership().GetOwner("clip-2"); owner != "c2" {
+		t.Fatalf("expected preserved clip-2 to transfer when c1 explicitly approves, got %s", owner)
 	}
 }

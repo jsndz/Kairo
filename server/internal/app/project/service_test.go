@@ -171,12 +171,17 @@ func TestReplayPreservesPendingReferencesAndHistory(t *testing.T) {
 	}
 	add := fmt.Sprintf(`{"clip":{"id":"a","trackId":"video-1","mediaId":%q,"at":0,"offset":0,"length":60,"volume":1}}`, a.ID)
 	first := makeEdit("add", "add", add, 0)
-	for _, op := range []timeline.Edit{first, makeEdit("split", "split", `{"clipId":"a","frame":30,"rightId":"b"}`, 1), makeEdit("undo", "undo", `{}`, 2)} {
-		if _, err = s.Commit(op); err != nil {
+	for _, op := range []timeline.Edit{first, makeEdit("split", "split", `{"clipId":"a","frame":30,"rightId":"b"}`, 1)} {
+		if _, err = s.CommitAuthor(op, "alice", nil); err != nil {
 			t.Fatal(err)
 		}
 	}
+	if _, _, err = s.UndoAuthor("alice", nil); err != nil {
+		t.Fatal(err)
+	}
 	original := s.Get()
+	original.CanUndo = false
+	original.CanRedo = false
 	reopened, err := project.Open(c, l, nil, o, 1024)
 	if err != nil {
 		t.Fatal(err)
@@ -308,5 +313,82 @@ func TestAddAudioTrackAndDeleteVideoTrack(t *testing.T) {
 	}
 	if len(st.Project.Tracks) != 2 {
 		t.Fatalf("Expected 2 tracks after delete-video, got %d: %+v", len(st.Project.Tracks), st.Project.Tracks)
+	}
+}
+
+func TestUndoAuthor_CompensatingInverseAndOwnershipCheck(t *testing.T) {
+	s, _, _, _ := setup(t)
+
+	// Register asset
+	a, err := s.Register(sampleSource())
+	if err != nil {
+		t.Fatalf("Register asset: %v", err)
+	}
+	assetID := a.ID
+
+	checker := &mockOwnershipChecker{
+		allowed: map[string]string{
+			"clip-alice": "alice",
+			"clip-bob":   "bob",
+		},
+	}
+
+	// 1. Alice adds clip-alice at at=0
+	addAlice := makeEdit("op-1", "add", `{"clip":{"id":"clip-alice","trackId":"video-1","mediaId":"`+assetID+`","at":0,"offset":0,"length":60,"volume":1}}`, 0)
+	if _, err := s.CommitAuthor(addAlice, "alice", checker); err != nil {
+		t.Fatalf("Alice add failed: %v", err)
+	}
+
+	// 2. Alice moves clip-alice to at=30
+	moveAlice := makeEdit("op-2", "move", `{"clipId":"clip-alice","trackId":"video-1","at":30}`, 1)
+	if _, err := s.CommitAuthor(moveAlice, "alice", checker); err != nil {
+		t.Fatalf("Alice move failed: %v", err)
+	}
+
+	// 3. Bob adds clip-bob at at=100
+	addBob := makeEdit("op-3", "add", `{"clip":{"id":"clip-bob","trackId":"video-1","mediaId":"`+assetID+`","at":100,"offset":0,"length":50,"volume":1}}`, 2)
+	if _, err := s.CommitAuthor(addBob, "bob", checker); err != nil {
+		t.Fatalf("Bob add failed: %v", err)
+	}
+
+	// 4. Alice triggers UndoAuthor -> only Alice's move is reverted to at=0; Bob's clip stays at 100!
+	st, invEdit, err := s.UndoAuthor("alice", checker)
+	if err != nil {
+		t.Fatalf("UndoAuthor failed: %v", err)
+	}
+	if invEdit.Type != "move" {
+		t.Fatalf("expected compensating inverse move, got %s", invEdit.Type)
+	}
+	if len(st.Project.Clips) != 2 {
+		t.Fatalf("expected both clips to remain, got %d", len(st.Project.Clips))
+	}
+	for _, c := range st.Project.Clips {
+		if c.ID == "clip-alice" && c.At != 0 {
+			t.Fatalf("expected clip-alice reverted to at=0, got %d", c.At)
+		}
+		if c.ID == "clip-bob" && c.At != 100 {
+			t.Fatalf("expected clip-bob untouched at at=100, got %d", c.At)
+		}
+	}
+
+	// 5. Ownership of clip-alice transfers to bob -> Alice's next undo must be rejected
+	checker.allowed["clip-alice"] = "bob"
+	if _, _, err := s.UndoAuthor("alice", checker); !errors.Is(err, domErrors.ErrConflict) {
+		t.Fatalf("expected ErrConflict when undoing clip transferred to peer, got %v", err)
+	}
+
+	// 6. Ownership returns to alice -> Alice can redo the undone move back to at=30
+	checker.allowed["clip-alice"] = "alice"
+	st, fwdEdit, err := s.RedoAuthor("alice", checker)
+	if err != nil {
+		t.Fatalf("RedoAuthor failed: %v", err)
+	}
+	if fwdEdit.Type != "move" || !st.CanUndo || st.CanRedo {
+		t.Fatalf("unexpected redo state: type=%s canUndo=%v canRedo=%v", fwdEdit.Type, st.CanUndo, st.CanRedo)
+	}
+	for _, c := range st.Project.Clips {
+		if c.ID == "clip-alice" && c.At != 30 {
+			t.Fatalf("expected clip-alice redone to at=30, got %d", c.At)
+		}
 	}
 }

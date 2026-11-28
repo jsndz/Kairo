@@ -64,6 +64,13 @@ export function ConsensusModal() {
           </div>
         </div>
 
+        {proposal.warning && (
+          <div className="mt-3 p-3 bg-amber-500/10 border border-amber-500/30 rounded-lg flex items-start gap-2.5 text-xs text-amber-200">
+            <AlertTriangle size={15} className="text-amber-400 shrink-0 mt-0.5" />
+            <span>{proposal.warning}</span>
+          </div>
+        )}
+
         <div className="flex justify-end gap-3 mt-6">
           {isProposer ? (
             <Button

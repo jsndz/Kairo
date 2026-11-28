@@ -82,7 +82,7 @@ export default function () {
   const editPayload = JSON.stringify({
     id: `edit_${__VU}_${__ITER}`,
     type: 'rename',
-    expectedRevision: 0,
+    expectedRevision: 1,
     payload: { name: `Updated Project ${__VU}` },
   });
   const editRes = http.post(`${BASE_URL}/api/projects/${projectId}/operations`, editPayload, {
@@ -98,7 +98,7 @@ export default function () {
     'project state hydrated 200': (r) => r.status === 200,
     'project has incremented revision': (r) => {
       const b = JSON.parse(r.body || '{}');
-      return b.sequence >= 1;
+      return (b.revision || b.sequence || 0) >= 2;
     },
   });
 

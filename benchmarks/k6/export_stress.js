@@ -57,7 +57,7 @@ export default function () {
   const clipEditRes = http.post(`${BASE_URL}/api/projects/${projectId}/operations`, JSON.stringify({
     id: `clip_op_${__VU}_${__ITER}`,
     type: 'add',
-    expectedRevision: 0,
+    expectedRevision: 1,
     payload: {
       clip: {
         id: `clip_${__VU}_${__ITER}`,

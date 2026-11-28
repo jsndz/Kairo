@@ -36,7 +36,7 @@ export const Timeline = memo(function Timeline({
   const { zoom, setZoom, zoomIn, zoomOut, scale, extent, ticks } = useTimelineScale(project.clips)
   const tickStep = useMemo(() => calculateTickStep(extent, scale), [extent, scale])
 
-  const { sensors, handleDragEnd } = useTimelineDrag({
+  const { sensors, handleDragStart, handleDragEnd } = useTimelineDrag({
     clips: project.clips,
     scale,
     onMoveClip: (clipId, trackId, at) => {
@@ -210,7 +210,10 @@ export const Timeline = memo(function Timeline({
             />
             <DndContext
               sensors={sensors}
-              onDragStart={event => select(String(event.active.id))}
+              onDragStart={event => {
+                select(String(event.active.id))
+                handleDragStart(event)
+              }}
               onDragEnd={handleDragEnd}
             >
               {project.tracks.map(track => {

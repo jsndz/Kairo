@@ -21,6 +21,7 @@ export const TimelineClip = memo(function TimelineClip({
   const peerSelected = useEditor(state => state.peerPresence?.selected === clip.id)
   const select = useEditor(state => state.select)
   const owner = useEditor(state => state.owners[clip.id])
+  const ownershipState = useEditor(state => state.ownershipStates[clip.id])
   const myClientId = useEditor(state => state.myClientId)
   const isPending = useEditor(state => state.outgoingPermission?.clipId === clip.id)
   const requestPermission = useEditor(state => state.requestPermission)
@@ -28,6 +29,8 @@ export const TimelineClip = memo(function TimelineClip({
 
   const isOwner = Boolean(myClientId && owner === myClientId)
   const isPeerOwner = Boolean(owner && owner !== myClientId)
+  const isPreserved = Boolean(ownershipState?.preserved)
+  const isIdle = Boolean(ownershipState?.idle && !isPreserved)
 
   const { attributes, listeners, setNodeRef, transform } = useDraggable({
     id: clip.id,
@@ -38,11 +41,27 @@ export const TimelineClip = memo(function TimelineClip({
 
   const ownershipClass = isPending
     ? 'pending-transfer'
-    : isOwner
-      ? 'owner-local'
-      : isPeerOwner
-        ? 'owner-peer'
-        : 'owner-unassigned'
+    : isPreserved
+      ? 'owner-preserved'
+      : isOwner
+        ? 'owner-local'
+        : isPeerOwner
+          ? isIdle
+            ? 'owner-peer-idle'
+            : 'owner-peer'
+          : 'owner-unassigned'
+
+  const ownershipTitle = isPreserved
+    ? isOwner
+      ? 'Preserved by you (protected from takeover)'
+      : 'Explicitly preserved by peer · Work in progress'
+    : isPeerOwner
+      ? isIdle
+        ? 'Owner is idle · Requesting access will auto-grant after 30s'
+        : 'Owned by peer · Click to request edit access'
+      : isOwner
+        ? 'Owned by you'
+        : 'Unassigned · Click to edit'
 
   return (
     <div
@@ -65,15 +84,18 @@ export const TimelineClip = memo(function TimelineClip({
         {...(isPeerOwner ? {} : listeners)}
         aria-pressed={selected}
         className="clip-body"
-        title={asset.name + ' · ' + timecode(shown.length)}
+        title={`${asset.name} · ${timecode(shown.length)} · ${ownershipTitle}`}
         onClick={() => select(clip.id)}
       >
         <ClipContent asset={asset} source={source} clip={shown} />
       </button>
 
       {/* Ownership tag badge */}
-      {isPeerOwner && <span className="clip-ownership-badge peer">Peer</span>}
-      {isOwner && <span className="clip-ownership-badge local">You</span>}
+      {isPeerOwner && isPreserved && <span className="clip-ownership-badge preserved">Preserved 🔒</span>}
+      {isPeerOwner && !isPreserved && isIdle && <span className="clip-ownership-badge peer-idle">Peer (Idle)</span>}
+      {isPeerOwner && !isPreserved && !isIdle && <span className="clip-ownership-badge peer">Peer</span>}
+      {isOwner && isPreserved && <span className="clip-ownership-badge preserved">You 🔒</span>}
+      {isOwner && !isPreserved && <span className="clip-ownership-badge local">You</span>}
       {isPending && <span className="clip-ownership-badge pending">Requesting…</span>}
 
       {/* Peer-owned context action to request edit */}

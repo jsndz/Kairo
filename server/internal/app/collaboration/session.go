@@ -35,6 +35,8 @@ type InMessage struct {
 	ClipIDs     []string `json:"clip_ids,omitempty"`
 	ClipID      string   `json:"clip_id,omitempty"`
 	Approved    *bool    `json:"approved,omitempty"`
+	Preserved   *bool    `json:"preserved,omitempty"`
+	Atomic      bool     `json:"atomic,omitempty"`
 	ProposalID  string   `json:"proposal_id,omitempty"`
 	Description string   `json:"description,omitempty"`
 }
@@ -96,18 +98,20 @@ type OutMessage struct {
 	State        *ports.State      `json:"state,omitempty"`
 
 	// Stage 3 fields
-	Granted      []string          `json:"granted,omitempty"`
-	Rejected     []string          `json:"rejected,omitempty"`
-	ClipIDs      []string          `json:"clip_ids,omitempty"`
-	ClipID       string            `json:"clip_id,omitempty"`
-	FromClientID string            `json:"from_client_id,omitempty"`
-	TimeoutMS    int               `json:"timeout_ms,omitempty"`
-	Approved     *bool             `json:"approved,omitempty"`
-	NewOwner     *string           `json:"new_owner,omitempty"`
-	ProposalID   string            `json:"proposal_id,omitempty"`
-	ProposerID   string            `json:"proposer_id,omitempty"`
-	Description  string            `json:"description,omitempty"`
-	Owners       map[string]string `json:"owners,omitempty"`
+	Granted         []string                 `json:"granted,omitempty"`
+	Rejected        []string                 `json:"rejected,omitempty"`
+	ClipIDs         []string                 `json:"clip_ids,omitempty"`
+	ClipID          string                   `json:"clip_id,omitempty"`
+	FromClientID    string                   `json:"from_client_id,omitempty"`
+	TimeoutMS       int                      `json:"timeout_ms,omitempty"`
+	Approved        *bool                    `json:"approved,omitempty"`
+	NewOwner        *string                  `json:"new_owner,omitempty"`
+	ProposalID      string                   `json:"proposal_id,omitempty"`
+	ProposerID      string                   `json:"proposer_id,omitempty"`
+	Description     string                   `json:"description,omitempty"`
+	Warning         string                   `json:"warning,omitempty"`
+	Owners          map[string]string        `json:"owners,omitempty"`
+	OwnershipStates map[string]OwnershipInfo `json:"ownership_states,omitempty"`
 }
 
 // SessionEmitter abstracts network delivery of collaboration events.
@@ -135,7 +139,10 @@ type RoomSession struct {
 	clients            map[string]bool
 	reclaimTimers      map[string]*time.Timer
 	pendingPermissions map[string]*pendingPermission
+	lastProposalTime   map[string]time.Time
 	graceDuration      time.Duration
+	responseTimeout    time.Duration
+	proposalCooldown   time.Duration
 	emitter            SessionEmitter
 	mu                 sync.RWMutex
 }
@@ -150,7 +157,10 @@ func NewRoomSession(id string, svc ports.ProjectService, emitter SessionEmitter)
 		clients:            make(map[string]bool),
 		reclaimTimers:      make(map[string]*time.Timer),
 		pendingPermissions: make(map[string]*pendingPermission),
+		lastProposalTime:   make(map[string]time.Time),
 		graceDuration:      15 * time.Second,
+		responseTimeout:    30 * time.Second,
+		proposalCooldown:   5 * time.Second,
 		emitter:            emitter,
 	}
 
@@ -172,6 +182,22 @@ func (s *RoomSession) SetGraceDuration(d time.Duration) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.graceDuration = d
+}
+
+// SetResponseTimeout overrides the permission handshake timeout duration.
+func (s *RoomSession) SetResponseTimeout(d time.Duration) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if d > 0 {
+		s.responseTimeout = d
+	}
+}
+
+// SetProposalCooldown overrides the structural consensus proposal cooldown.
+func (s *RoomSession) SetProposalCooldown(d time.Duration) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.proposalCooldown = d
 }
 
 // Ownership returns the underlying ownership engine.
@@ -220,15 +246,18 @@ func (s *RoomSession) Join(clientID string) error {
 	s.clients[clientID] = true
 	s.mu.Unlock()
 
+	s.ownership.UpdateActivity(clientID)
+
 	// Send initial greeting including current active ownership map
 	currentState := s.service.Get()
 	if s.emitter != nil {
 		s.emitter.SendToClient(clientID, OutMessage{
-			Type:       "init",
-			ClientID:   clientID,
-			CurrentSeq: currentState.Revision,
-			State:      &currentState,
-			Owners:     s.ownership.AllOwners(),
+			Type:            "init",
+			ClientID:        clientID,
+			CurrentSeq:      currentState.Revision,
+			State:           &currentState,
+			Owners:          s.ownership.AllOwners(),
+			OwnershipStates: s.ownership.AllOwnershipStates(),
 		})
 
 		// Tell connecting client about existing peers
@@ -354,20 +383,41 @@ func (s *RoomSession) BroadcastOperation(projectID string, edit timeline.Edit, s
 func (s *RoomSession) HandleMessage(clientID string, msg InMessage) {
 	switch msg.Type {
 	case "op_submit":
+		s.ownership.UpdateActivity(clientID)
 		s.handleOpSubmit(clientID, msg)
+	case "undo_request":
+		s.ownership.UpdateActivity(clientID)
+		s.handleUndoRequest(clientID, msg)
+	case "redo_request":
+		s.ownership.UpdateActivity(clientID)
+		s.handleRedoRequest(clientID, msg)
 	case "claim_request":
+		s.ownership.UpdateActivity(clientID)
 		s.handleClaimRequest(clientID, msg)
 	case "release_request":
+		s.ownership.UpdateActivity(clientID)
 		s.handleReleaseRequest(clientID, msg)
+	case "preserve_request":
+		s.ownership.UpdateActivity(clientID)
+		s.handlePreserveRequest(clientID, msg)
 	case "permission_request":
+		s.ownership.UpdateActivity(clientID)
 		s.handlePermissionRequest(clientID, msg)
 	case "permission_response":
+		s.ownership.UpdateActivity(clientID)
 		s.handlePermissionResponse(clientID, msg)
 	case "consensus_propose":
+		s.ownership.UpdateActivity(clientID)
 		s.handleConsensusPropose(clientID, msg)
 	case "consensus_vote":
+		s.ownership.UpdateActivity(clientID)
 		s.handleConsensusVote(clientID, msg)
+	case "activity":
+		s.ownership.UpdateActivity(clientID)
 	case "presence":
+		if msg.Selected != nil {
+			s.ownership.UpdateActivity(clientID)
+		}
 		s.BroadcastExcept(clientID, OutMessage{
 			Type:     "presence_broadcast",
 			ClientID: clientID,
@@ -429,20 +479,36 @@ func (s *RoomSession) handleOpSubmit(clientID string, msg InMessage) {
 		return
 	}
 
-	// Auto-claim newly added clips or release deleted clips
+	// Auto-claim newly added or mutated clips, inherit split clips, or release deleted clips
 	if clipID, ok := timeline.ExtractClipID(*msg.Op); ok {
-		if msg.Op.Type == "add" {
-			s.ownership.Claim(clientID, []string{clipID})
-			s.Broadcast(OutMessage{
-				Type:     "claim_broadcast",
-				ClientID: clientID,
-				ClipIDs:  []string{clipID},
-			})
-		} else if msg.Op.Type == "delete" {
+		switch msg.Op.Type {
+		case "add", "move", "trim", "volume":
+			if _, exists := s.ownership.GetOwner(clipID); !exists {
+				s.ownership.Claim(clientID, []string{clipID})
+				s.Broadcast(OutMessage{
+					Type:            "claim_broadcast",
+					ClientID:        clientID,
+					ClipIDs:         []string{clipID},
+					OwnershipStates: s.ownership.AllOwnershipStates(),
+				})
+			}
+		case "split":
+			if rightID, hasRight := timeline.ExtractSplitRightID(*msg.Op); hasRight {
+				if err := s.ownership.InheritOnSplit(clientID, clipID, rightID); err == nil {
+					s.Broadcast(OutMessage{
+						Type:            "claim_broadcast",
+						ClientID:        clientID,
+						ClipIDs:         []string{clipID, rightID},
+						OwnershipStates: s.ownership.AllOwnershipStates(),
+					})
+				}
+			}
+		case "delete":
 			s.ownership.Release(clientID, []string{clipID})
 			s.Broadcast(OutMessage{
-				Type:    "release_broadcast",
-				ClipIDs: []string{clipID},
+				Type:            "release_broadcast",
+				ClipIDs:         []string{clipID},
+				OwnershipStates: s.ownership.AllOwnershipStates(),
 			})
 		}
 	}
@@ -465,8 +531,118 @@ func (s *RoomSession) handleOpSubmit(clientID string, msg InMessage) {
 	})
 }
 
+func (s *RoomSession) handleUndoRequest(clientID string, msg InMessage) {
+	state, invEdit, err := s.service.UndoAuthor(clientID, s.ownership)
+	if err != nil {
+		code := "invalid"
+		if errors.Is(err, domErrors.ErrConflict) {
+			code = "conflict"
+		}
+		s.sendMsg(clientID, OutMessage{
+			Type:    "op_error",
+			ReqID:   msg.ReqID,
+			Code:    code,
+			Message: err.Error(),
+		})
+		return
+	}
+	s.finishScopedHistoryOp(clientID, msg.ReqID, invEdit, state)
+}
+
+func (s *RoomSession) handleRedoRequest(clientID string, msg InMessage) {
+	state, fwdEdit, err := s.service.RedoAuthor(clientID, s.ownership)
+	if err != nil {
+		code := "invalid"
+		if errors.Is(err, domErrors.ErrConflict) {
+			code = "conflict"
+		}
+		s.sendMsg(clientID, OutMessage{
+			Type:    "op_error",
+			ReqID:   msg.ReqID,
+			Code:    code,
+			Message: err.Error(),
+		})
+		return
+	}
+	s.finishScopedHistoryOp(clientID, msg.ReqID, fwdEdit, state)
+}
+
+func (s *RoomSession) finishScopedHistoryOp(clientID, reqID string, edit timeline.Edit, state ports.State) {
+	if clipID, ok := timeline.ExtractClipID(edit); ok {
+		switch edit.Type {
+		case "add":
+			s.ownership.Claim(clientID, []string{clipID})
+			s.Broadcast(OutMessage{
+				Type:            "claim_broadcast",
+				ClientID:        clientID,
+				ClipIDs:         []string{clipID},
+				OwnershipStates: s.ownership.AllOwnershipStates(),
+			})
+		case "split":
+			if rightID, hasRight := timeline.ExtractSplitRightID(edit); hasRight {
+				if err := s.ownership.InheritOnSplit(clientID, clipID, rightID); err == nil {
+					s.Broadcast(OutMessage{
+						Type:            "claim_broadcast",
+						ClientID:        clientID,
+						ClipIDs:         []string{clipID, rightID},
+						OwnershipStates: s.ownership.AllOwnershipStates(),
+					})
+				}
+			}
+		case "delete":
+			s.ownership.Release(clientID, []string{clipID})
+			s.Broadcast(OutMessage{
+				Type:            "release_broadcast",
+				ClipIDs:         []string{clipID},
+				OwnershipStates: s.ownership.AllOwnershipStates(),
+			})
+		case "merge":
+			var p struct {
+				RightID string `json:"rightId"`
+			}
+			if json.Unmarshal(edit.Payload, &p) == nil && p.RightID != "" {
+				s.ownership.Release(clientID, []string{p.RightID})
+				s.Broadcast(OutMessage{
+					Type:            "release_broadcast",
+					ClipIDs:         []string{p.RightID},
+					OwnershipStates: s.ownership.AllOwnershipStates(),
+				})
+			}
+		}
+	}
+
+	s.sendMsg(clientID, OutMessage{
+		Type:   "op_ack",
+		ReqID:  reqID,
+		Seq:    state.Revision,
+		Status: "ok",
+		State:  &state,
+	})
+
+	s.BroadcastExcept(clientID, OutMessage{
+		Type:   "op_broadcast",
+		Seq:    state.Revision,
+		Op:     &edit,
+		Author: clientID,
+		State:  &state,
+	})
+}
+
+func (s *RoomSession) broadcastOwnershipUpdate() {
+	s.Broadcast(OutMessage{
+		Type:            "ownership_update",
+		Owners:          s.ownership.AllOwners(),
+		OwnershipStates: s.ownership.AllOwnershipStates(),
+	})
+}
+
 func (s *RoomSession) handleClaimRequest(clientID string, msg InMessage) {
-	granted, rejected := s.ownership.Claim(clientID, msg.ClipIDs)
+	var granted, rejected []string
+	if msg.Atomic {
+		granted, rejected = s.ownership.ClaimAtomic(clientID, msg.ClipIDs)
+	} else {
+		granted, rejected = s.ownership.Claim(clientID, msg.ClipIDs)
+	}
 
 	s.sendMsg(clientID, OutMessage{
 		Type:     "claim_ack",
@@ -477,9 +653,10 @@ func (s *RoomSession) handleClaimRequest(clientID string, msg InMessage) {
 
 	if len(granted) > 0 {
 		s.Broadcast(OutMessage{
-			Type:     "claim_broadcast",
-			ClientID: clientID,
-			ClipIDs:  granted,
+			Type:            "claim_broadcast",
+			ClientID:        clientID,
+			ClipIDs:         granted,
+			OwnershipStates: s.ownership.AllOwnershipStates(),
 		})
 	}
 }
@@ -488,14 +665,30 @@ func (s *RoomSession) handleReleaseRequest(clientID string, msg InMessage) {
 	released := s.ownership.Release(clientID, msg.ClipIDs)
 	if len(released) > 0 {
 		s.Broadcast(OutMessage{
-			Type:    "release_broadcast",
-			ClipIDs: released,
+			Type:            "release_broadcast",
+			ClipIDs:         released,
+			OwnershipStates: s.ownership.AllOwnershipStates(),
 		})
 	}
 }
 
+func (s *RoomSession) handlePreserveRequest(clientID string, msg InMessage) {
+	preserve := msg.Preserved != nil && *msg.Preserved
+	if _, err := s.ownership.SetPreserved(msg.ClipID, clientID, preserve); err != nil {
+		s.sendMsg(clientID, OutMessage{
+			Type:    "op_error",
+			ReqID:   msg.ReqID,
+			Code:    "conflict",
+			Message: err.Error(),
+		})
+		return
+	}
+	s.broadcastOwnershipUpdate()
+}
+
 func (s *RoomSession) handlePermissionRequest(clientID string, msg InMessage) {
-	ownerID, exists := s.ownership.GetOwner(msg.ClipID)
+	own, exists := s.ownership.GetOwnership(msg.ClipID)
+	ownerID := own.OwnerID
 
 	// If unassigned or already owned by requester, grant immediately
 	if !exists || ownerID == clientID {
@@ -510,16 +703,18 @@ func (s *RoomSession) handlePermissionRequest(clientID string, msg InMessage) {
 			NewOwner: &newOwner,
 		})
 		s.Broadcast(OutMessage{
-			Type:     "claim_broadcast",
-			ClientID: clientID,
-			ClipIDs:  []string{msg.ClipID},
+			Type:            "claim_broadcast",
+			ClientID:        clientID,
+			ClipIDs:         []string{msg.ClipID},
+			OwnershipStates: s.ownership.AllOwnershipStates(),
 		})
 		return
 	}
 
-	// Clip is owned by peer
+	// Clip is owned by peer (even if preserved, peer can still ask; preserved only blocks auto-takeover)
 	s.mu.RLock()
 	isConnected := s.clients[ownerID]
+	timeout := s.responseTimeout
 	s.mu.RUnlock()
 
 	if !isConnected {
@@ -534,24 +729,50 @@ func (s *RoomSession) handlePermissionRequest(clientID string, msg InMessage) {
 		return
 	}
 
-	// Register pending request with 30s timeout
-	timer := time.AfterFunc(30*time.Second, func() {
+	// Register pending request with response timeout
+	timer := time.AfterFunc(timeout, func() {
 		s.mu.Lock()
 		req, ok := s.pendingPermissions[msg.ReqID]
 		if ok {
 			delete(s.pendingPermissions, msg.ReqID)
 		}
+		ownerConnected := s.clients[req.ownerID]
 		s.mu.Unlock()
 
-		if ok {
-			approved := false
+		if !ok {
+			return
+		}
+
+		// Atomically recheck ownership, preservation, connection, and idleness before auto-transfer
+		currOwn, stillExists := s.ownership.GetOwnership(req.clipID)
+		if stillExists && currOwn.OwnerID == req.ownerID && !currOwn.Preserved && ownerConnected && s.ownership.IsIdle(req.ownerID, time.Now()) {
+			_ = s.ownership.Transfer(req.clipID, req.fromClientID)
+			approved := true
+			newOwner := req.fromClientID
 			s.Broadcast(OutMessage{
 				Type:     "permission_resolved",
 				ReqID:    req.reqID,
 				ClipID:   req.clipID,
 				Approved: &approved,
+				NewOwner: &newOwner,
+				Message:  "Ownership auto-transferred due to owner inactivity",
 			})
+			s.Broadcast(OutMessage{
+				Type:            "claim_broadcast",
+				ClientID:        req.fromClientID,
+				ClipIDs:         []string{req.clipID},
+				OwnershipStates: s.ownership.AllOwnershipStates(),
+			})
+			return
 		}
+
+		approved := false
+		s.Broadcast(OutMessage{
+			Type:     "permission_resolved",
+			ReqID:    req.reqID,
+			ClipID:   req.clipID,
+			Approved: &approved,
+		})
 	})
 
 	s.mu.Lock()
@@ -570,7 +791,7 @@ func (s *RoomSession) handlePermissionRequest(clientID string, msg InMessage) {
 		ReqID:        msg.ReqID,
 		FromClientID: clientID,
 		ClipID:       msg.ClipID,
-		TimeoutMS:    30000,
+		TimeoutMS:    int(timeout.Milliseconds()),
 	})
 }
 
@@ -624,6 +845,23 @@ func (s *RoomSession) handleConsensusPropose(clientID string, msg InMessage) {
 		return
 	}
 
+	// Enforce proposal cooldown per client
+	s.mu.Lock()
+	lastProp, hasLast := s.lastProposalTime[clientID]
+	cooldown := s.proposalCooldown
+	if hasLast && cooldown > 0 && time.Since(lastProp) < cooldown {
+		s.mu.Unlock()
+		s.sendMsg(clientID, OutMessage{
+			Type:    "op_error",
+			ReqID:   msg.ReqID,
+			Code:    "rate_limited",
+			Message: "please wait a few seconds before submitting another proposal",
+		})
+		return
+	}
+	s.lastProposalTime[clientID] = time.Now()
+	s.mu.Unlock()
+
 	if msg.Op.ID == "" {
 		msg.Op.ID = msg.ProposalID
 	}
@@ -642,6 +880,28 @@ func (s *RoomSession) handleConsensusPropose(clientID string, msg InMessage) {
 		return
 	}
 
+	// Check if deleting a track affects peer-owned or preserved clips
+	var warning string
+	if msg.Op.Type == "delete-track" {
+		var payload struct {
+			TrackID string `json:"trackId"`
+		}
+		if json.Unmarshal(msg.Op.Payload, &payload) == nil && payload.TrackID != "" {
+			currState := s.service.Get()
+			peerOwnedCount := 0
+			for _, clip := range currState.Project.Clips {
+				if clip.TrackID == payload.TrackID {
+					if own, ok := s.ownership.GetOwnership(clip.ID); ok && own.OwnerID != clientID {
+						peerOwnedCount++
+					}
+				}
+			}
+			if peerOwnedCount > 0 {
+				warning = "Warning: This track contains clips currently owned or preserved by your partner."
+			}
+		}
+	}
+
 	// Prompt peer to vote
 	s.BroadcastExcept(clientID, OutMessage{
 		Type:        "consensus_prompt",
@@ -649,6 +909,7 @@ func (s *RoomSession) handleConsensusPropose(clientID string, msg InMessage) {
 		ProposerID:  clientID,
 		Op:          &p.Op,
 		Description: p.Description,
+		Warning:     warning,
 		TimeoutMS:   30000,
 	})
 }

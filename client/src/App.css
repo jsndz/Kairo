@@ -127,8 +127,10 @@
 .timeline-clip.peer-selected { outline: 2px solid #10b981; outline-offset: 1px; }
 
 /* Ownership indicators */
-.timeline-clip.owner-local { border: 2px solid #3b82f6 !important; }
-.timeline-clip.owner-peer { border: 2px solid #10b981 !important; }
+.timeline-clip.owner-local { border: 2px solid #10b981 !important; }
+.timeline-clip.owner-peer { border: 2px solid #f59e0b !important; }
+.timeline-clip.owner-peer-idle { border: 2px solid #38bdf8 !important; }
+.timeline-clip.owner-preserved { border: 2px solid #a855f7 !important; }
 .timeline-clip.owner-unassigned { border: 1px solid #4b5563; }
 .timeline-clip.pending-transfer { border: 2px dashed #f59e0b !important; animation: clip-pulse-dashed 1.5s infinite; }
 @keyframes clip-pulse-dashed {
@@ -149,8 +151,10 @@
   z-index: 3;
   pointer-events: none;
 }
-.clip-ownership-badge.peer { background: #10b981; color: #064e3b; }
-.clip-ownership-badge.local { background: #3b82f6; color: #eff6ff; }
+.clip-ownership-badge.peer { background: #f59e0b; color: #451a03; }
+.clip-ownership-badge.peer-idle { background: #38bdf8; color: #082f49; }
+.clip-ownership-badge.preserved { background: #a855f7; color: #faf5ff; }
+.clip-ownership-badge.local { background: #10b981; color: #064e3b; }
 .clip-ownership-badge.pending { background: #f59e0b; color: #78350f; }
 
 .request-edit-btn {

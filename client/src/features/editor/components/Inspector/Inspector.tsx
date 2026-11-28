@@ -1,6 +1,6 @@
 import { memo, useRef } from 'react'
 import { Button } from '@/components/ui/button'
-import { AudioLines, Film, SlidersHorizontal } from 'lucide-react'
+import { AudioLines, Film, Lock, LockOpen, SlidersHorizontal } from 'lucide-react'
 import { FPS, MAX_FRAMES, timecode, trackKind, type Media } from '../../state/model.ts'
 import { useEditor } from '../../state/store.ts'
 import { importMedia } from '../../media/mediaManager.ts'
@@ -11,8 +11,14 @@ export const Inspector = memo(function Inspector({ media }: { media: Media[] }) 
   const asset = useEditor(state => clip && state.project.assets[clip.mediaId])
   const tracks = useEditor(state => state.project.tracks)
   const dispatch = useEditor(state => state.dispatch)
+  const owner = useEditor(state => (clip ? state.owners[clip.id] : undefined))
+  const ownershipState = useEditor(state => (clip ? state.ownershipStates[clip.id] : undefined))
+  const myClientId = useEditor(state => state.myClientId)
+  const preserveClip = useEditor(state => state.preserveClip)
   const missing = asset && !media.some(item => item.id === asset.id)
   const input = useRef<HTMLInputElement>(null)
+  const canPreserve = Boolean(clip && (!owner || (myClientId && owner === myClientId)))
+  const isPreserved = Boolean(ownershipState?.preserved)
 
   return (
     <aside className="inspector-panel" aria-label="Clip inspector">
@@ -131,6 +137,20 @@ export const Inspector = memo(function Inspector({ media }: { media: Media[] }) 
               change={value => void dispatch({ type: 'volume', clipId: clip.id, volume: value / 100 })}
             />
           </div>
+          {canPreserve && (
+            <div className="inspector-group" key={clip.id + '-ownership'}>
+              <h3>Collaboration</h3>
+              <Button
+                variant={isPreserved ? 'default' : 'outline'}
+                size="sm"
+                className="w-full justify-start gap-2"
+                onClick={() => preserveClip(clip.id, !isPreserved)}
+              >
+                {isPreserved ? <Lock size={14} /> : <LockOpen size={14} />}
+                {isPreserved ? 'Preserved (Click to Release Lock)' : 'Preserve Clip'}
+              </Button>
+            </div>
+          )}
         </>
       ) : (
         <p className="media-empty">Select a clip to edit its timing and volume.</p>

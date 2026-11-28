@@ -1,8 +1,17 @@
 import { create } from 'zustand'
-import { commitEdit, getProject, projectSocket, setActiveProjectId, getActiveProjectId, type PeerPresence, type ProjectState } from '../api/index.ts'
+import {
+  commitEdit,
+  getActiveProjectId,
+  getProject,
+  projectSocket,
+  setActiveProjectId,
+  type PeerPresence,
+  type ProjectState,
+} from '../api/index.ts'
 import { emptyProject, MAX_FRAMES, trackKind, type Asset, type Media } from './model'
 import type { Edit } from './operations'
 import type { OwnershipSlice } from './ownership'
+import { buildOwnershipSocketHandlers, createOwnershipSlice } from './ownershipSlice'
 
 type Editor = ProjectState &
   OwnershipSlice & {
@@ -44,9 +53,7 @@ export const errorMessage = (error: unknown) =>
 
 export const useEditor = create<Editor>((set, get) => {
   function adopt(state: ProjectState, selection = get().selected) {
-    if (get().ready && state.revision < get().revision) {
-      return
-    }
+    if (get().ready && state.revision < get().revision) return
     set({
       ...state,
       ready: true,
@@ -54,7 +61,20 @@ export const useEditor = create<Editor>((set, get) => {
     })
   }
 
-  // Register WebSocket handlers
+  function runScopedHistory(fn: (reqId: string) => Promise<ProjectState>, errLabel: string) {
+    if (!projectSocket.isConnected) {
+      set({ error: `${errLabel} requires an active room connection.` })
+      return
+    }
+    void serialize(async () => {
+      try {
+        adopt(await fn(crypto.randomUUID()))
+      } catch (error) {
+        set({ error: errorMessage(error) })
+      }
+    })
+  }
+
   projectSocket.setHandlers({
     onState: state => adopt(state),
     onPeerPresence: presence => set({ peerPresence: presence }),
@@ -62,63 +82,7 @@ export const useEditor = create<Editor>((set, get) => {
     onAssetDeleted: assetId => get().removeAsset(assetId),
     onConnectionChange: connected => set({ connected }),
     getRevision: () => get().revision,
-    onInitClientId: (clientId, initialOwners) =>
-      set(s => ({
-        myClientId: clientId,
-        owners: initialOwners ? { ...s.owners, ...initialOwners } : s.owners,
-      })),
-    onClaimBroadcast: (clientId, clipIds) =>
-      set(s => {
-        const next = { ...s.owners }
-        for (const id of clipIds) {
-          next[id] = clientId
-        }
-        return { owners: next }
-      }),
-    onReleaseBroadcast: clipIds =>
-      set(s => {
-        const next = { ...s.owners }
-        for (const id of clipIds) {
-          delete next[id]
-        }
-        return { owners: next }
-      }),
-    onPermissionPrompt: prompt => set({ incomingPermission: prompt }),
-    onPermissionResolved: res =>
-      set(s => {
-        const wasMyRequest = s.outgoingPermission?.reqId === res.reqId
-        const targetClip = s.project.clips.find(c => c.id === res.clipId)
-        const clipName = targetClip ? s.project.assets[targetClip.mediaId]?.name || 'Clip' : 'Clip'
-
-        return {
-          outgoingPermission: wasMyRequest ? null : s.outgoingPermission,
-          incomingPermission: s.incomingPermission?.reqId === res.reqId ? null : s.incomingPermission,
-          notice:
-            wasMyRequest && !res.approved
-              ? `Permission denied: Peer declined your request to edit "${clipName}".`
-              : s.notice,
-        }
-      }),
-    onConsensusPrompt: proposal => set({ activeConsensus: proposal }),
-    onConsensusResolved: res =>
-      set(s => {
-        const wasMyProposal =
-          s.activeConsensus?.proposalId === res.proposalId && s.activeConsensus?.proposerId === s.myClientId
-        const desc = s.activeConsensus?.description || 'make structural changes'
-        let notice = s.notice
-        if (wasMyProposal && !res.approved) {
-          if (res.message) {
-            notice = `Consensus failed for "${desc}": ${res.message}`
-          } else {
-            notice = `Consensus rejected: Peer declined the proposal to ${desc}.`
-          }
-        }
-
-        return {
-          activeConsensus: s.activeConsensus?.proposalId === res.proposalId ? null : s.activeConsensus,
-          notice,
-        }
-      }),
+    ...buildOwnershipSocketHandlers(set),
   })
 
   return {
@@ -134,30 +98,17 @@ export const useEditor = create<Editor>((set, get) => {
     notice: null,
     peerPresence: null,
 
-    // Ownership state
-    owners: {},
-    myClientId: null,
-    incomingPermission: null,
-    outgoingPermission: null,
-    activeConsensus: null,
+    ...createOwnershipSlice(set, get),
 
     adopt,
     setConnected: connected => set({ connected }),
     setNotice: notice => set({ notice }),
     setPeerPresence: peerPresence =>
       set(state => ({
-        peerPresence:
-          peerPresence === null
-            ? null
-            : {
-                ...state.peerPresence,
-                ...peerPresence,
-              },
+        peerPresence: peerPresence === null ? null : { ...state.peerPresence, ...peerPresence },
       })),
     initialize: (projectId?: string) => {
-      if (projectId) {
-        setActiveProjectId(projectId)
-      }
+      if (projectId) setActiveProjectId(projectId)
       const activeId = projectId || getActiveProjectId()
       projectSocket.connect(activeId || undefined)
       if (get().ready && get().id === activeId) return Promise.resolve()
@@ -187,6 +138,7 @@ export const useEditor = create<Editor>((set, get) => {
         notice: null,
         peerPresence: null,
         owners: {},
+        ownershipStates: {},
         myClientId: null,
         incomingPermission: null,
         outgoingPermission: null,
@@ -197,15 +149,10 @@ export const useEditor = create<Editor>((set, get) => {
       serialize(async () => {
         if (get().peerPresence) {
           if (edit.type === 'add-track') {
-            const kindLabel = edit.kind === 'audio' ? 'Audio' : 'Video'
-            return get().proposeConsensus(edit, `Add ${kindLabel} Track`)
+            return get().proposeConsensus(edit, `Add ${edit.kind === 'audio' ? 'Audio' : 'Video'} Track`)
           }
-          if (edit.type === 'delete-track') {
-            return get().proposeConsensus(edit, 'Delete Track')
-          }
-          if (edit.type === 'reset') {
-            return get().proposeConsensus(edit, 'Reset Timeline')
-          }
+          if (edit.type === 'delete-track') return get().proposeConsensus(edit, 'Delete Track')
+          if (edit.type === 'reset') return get().proposeConsensus(edit, 'Reset Timeline')
         }
         const id = crypto.randomUUID()
         try {
@@ -223,7 +170,6 @@ export const useEditor = create<Editor>((set, get) => {
           try {
             state = await projectSocket.sendOp(id, get().revision, edit)
           } catch {
-            // Fallback to HTTP if WS sendOp encounters an error
             state = await commitEdit(id, get().revision, edit, get().id)
           }
 
@@ -232,7 +178,7 @@ export const useEditor = create<Editor>((set, get) => {
               ? edit.clip.id
               : edit.type === 'split'
                 ? edit.rightId
-                : edit.type === 'undo' || edit.type === 'redo' || edit.type === 'reset'
+                : edit.type === 'reset'
                   ? null
                   : get().selected
           adopt(state, selected)
@@ -252,12 +198,6 @@ export const useEditor = create<Editor>((set, get) => {
       }),
     select: id => {
       set({ selected: id, error: null })
-      if (id) {
-        const { owners, myClientId, claimClips } = get()
-        if (!owners[id] && myClientId) {
-          void claimClips([id])
-        }
-      }
     },
     putAsset: asset =>
       set(({ project }) => ({
@@ -265,17 +205,13 @@ export const useEditor = create<Editor>((set, get) => {
       })),
     removeAsset: assetId =>
       set(({ project }) => {
-        const nextAssets = { ...project.assets }
-        delete nextAssets[assetId]
-        return { project: { ...project, assets: nextAssets } }
+        const assets = { ...project.assets }
+        delete assets[assetId]
+        return { project: { ...project, assets } }
       }),
     add: media => {
-      const { project, selected, dispatch } = get()
-      const kind = trackKind(media.kind)
-      const selectedTrack = project.clips.find(clip => clip.id === selected)?.trackId
-      const track =
-        project.tracks.find(item => item.id === selectedTrack && item.kind === kind) ??
-        project.tracks.find(item => item.kind === kind)
+      const { project, dispatch } = get()
+      const track = project.tracks.find(item => item.kind === trackKind(media.kind))
       if (!track) return
       const at = project.clips.reduce(
         (end, clip) => (clip.trackId === track.id ? Math.max(end, clip.at + clip.length) : end),
@@ -296,94 +232,25 @@ export const useEditor = create<Editor>((set, get) => {
     },
     split: frame => {
       const { selected, owners, myClientId, dispatch } = get()
-      if (selected) {
-        const owner = owners[selected]
-        if (owner && myClientId && owner !== myClientId) {
-          set({ error: 'Cannot split clip owned by peer. Request permission first.' })
-          return
-        }
-        void dispatch({ type: 'split', clipId: selected, frame, rightId: crypto.randomUUID() })
+      if (!selected) return
+      const owner = owners[selected]
+      if (owner && myClientId && owner !== myClientId) {
+        set({ error: 'Cannot split clip owned by peer. Request permission first.' })
+        return
       }
+      void dispatch({ type: 'split', clipId: selected, frame, rightId: crypto.randomUUID() })
     },
     remove: () => {
       const { selected, owners, myClientId, dispatch } = get()
-      if (selected) {
-        const owner = owners[selected]
-        if (owner && myClientId && owner !== myClientId) {
-          set({ error: 'Cannot delete clip owned by peer. Request permission first.' })
-          return
-        }
-        void dispatch({ type: 'delete', clipId: selected })
+      if (!selected) return
+      const owner = owners[selected]
+      if (owner && myClientId && owner !== myClientId) {
+        set({ error: 'Cannot delete clip owned by peer. Request permission first.' })
+        return
       }
+      void dispatch({ type: 'delete', clipId: selected })
     },
-    undo: () => {
-      if (get().canUndo) void get().dispatch({ type: 'undo' })
-    },
-    redo: () => {
-      if (get().canRedo) void get().dispatch({ type: 'redo' })
-    },
-
-    // Ownership actions
-    claimClips: async (clipIds: string[]) => {
-      if (!clipIds.length) return true
-      const reqId = crypto.randomUUID()
-      return projectSocket.claimClips(reqId, clipIds)
-    },
-    releaseClips: (clipIds: string[]) => {
-      if (!clipIds.length) return
-      projectSocket.releaseClips(clipIds)
-      set(s => {
-        const next = { ...s.owners }
-        for (const id of clipIds) {
-          delete next[id]
-        }
-        return { owners: next }
-      })
-    },
-    requestPermission: async (clipId: string) => {
-      const reqId = crypto.randomUUID()
-      set({ outgoingPermission: { reqId, clipId } })
-      const approved = await projectSocket.requestPermission(reqId, clipId)
-      set(s => {
-        const targetClip = s.project.clips.find(c => c.id === clipId)
-        const clipName = targetClip ? s.project.assets[targetClip.mediaId]?.name || 'Clip' : 'Clip'
-        return {
-          outgoingPermission: s.outgoingPermission?.reqId === reqId ? null : s.outgoingPermission,
-          notice: !approved ? `Permission denied: Peer declined your request to edit "${clipName}".` : s.notice,
-        }
-      })
-      return approved
-    },
-    respondPermission: (reqId: string, approve: boolean) => {
-      projectSocket.respondPermission(reqId, approve)
-      set(s => ({
-        incomingPermission: s.incomingPermission?.reqId === reqId ? null : s.incomingPermission,
-      }))
-    },
-    proposeConsensus: async (op: Edit, description: string) => {
-      const proposalId = crypto.randomUUID()
-      set({
-        activeConsensus: {
-          proposalId,
-          proposerId: get().myClientId || '',
-          op,
-          description,
-          timeoutMs: 30000,
-          expiresAt: Date.now() + 30000,
-        },
-      })
-      const approved = await projectSocket.proposeConsensus(proposalId, op, description)
-      set(s => ({
-        activeConsensus: s.activeConsensus?.proposalId === proposalId ? null : s.activeConsensus,
-        notice: !approved ? `Consensus rejected: Peer declined the proposal to ${description}.` : s.notice,
-      }))
-      return approved
-    },
-    voteConsensus: (proposalId: string, approve: boolean) => {
-      projectSocket.voteConsensus(proposalId, approve)
-      set(s => ({
-        activeConsensus: s.activeConsensus?.proposalId === proposalId ? null : s.activeConsensus,
-      }))
-    },
+    undo: () => runScopedHistory(id => projectSocket.requestUndo(id), 'Undo'),
+    redo: () => runScopedHistory(id => projectSocket.requestRedo(id), 'Redo'),
   }
 })

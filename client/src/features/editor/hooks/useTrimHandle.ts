@@ -1,5 +1,6 @@
 import { useEffect, useRef, type KeyboardEvent, type PointerEvent } from 'react'
 import type { Clip } from '../state/model.ts'
+import { useEditor } from '../state/store.ts'
 import { calculateKeyboardTrimDelta, calculateTrimPreview, type TrimEdge } from '../domain/timeline/trim.ts'
 import { edgeTrim } from '../state/operations.ts'
 
@@ -36,6 +37,10 @@ export function useTrimHandle({
 
   function handlePointerDown(event: PointerEvent<HTMLButtonElement>) {
     if (event.button !== 0) return
+    const { owners, myClientId, claimClips } = useEditor.getState()
+    if (!owners[clip.id] && myClientId) {
+      void claimClips([clip.id])
+    }
     origin.current = event.clientX
     event.currentTarget.setPointerCapture(event.pointerId)
   }

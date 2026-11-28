@@ -35,6 +35,8 @@ type ProjectReader interface {
 type OperationCommitter interface {
 	Commit(edit timeline.Edit) (State, error)
 	CommitAuthor(edit timeline.Edit, authorID string, checker OwnershipChecker) (State, error)
+	UndoAuthor(authorID string, checker OwnershipChecker) (State, timeline.Edit, error)
+	RedoAuthor(authorID string, checker OwnershipChecker) (State, timeline.Edit, error)
 }
 
 // ProjectService combines project reading and operation committing.

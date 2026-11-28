@@ -83,6 +83,18 @@ func applyClipEdit(t Timeline, opType string, p opParams) (Timeline, error) {
 
 		c.Length = left
 		next.Clips = slices.Insert(next.Clips, i+1, right)
+
+	case "merge":
+		j := slices.IndexFunc(next.Clips, func(cl Clip) bool { return cl.ID == p.RightID })
+		if j < 0 {
+			return t, fmt.Errorf("right clip is not on the timeline")
+		}
+		right := next.Clips[j]
+		if c.TrackID != right.TrackID || c.MediaID != right.MediaID || c.At+c.Length != right.At || c.Offset+c.Length != right.Offset {
+			return t, fmt.Errorf("clips cannot be merged: not contiguous from the same source")
+		}
+		c.Length += right.Length
+		next.Clips = slices.Delete(next.Clips, j, j+1)
 	}
 
 	return next, nil
@@ -115,6 +127,7 @@ var requiredFields = map[string][]string{
 	"move":         {"clipId", "trackId", "at"},
 	"trim":         {"clipId", "at", "offset", "length"},
 	"split":        {"clipId", "frame", "rightId"},
+	"merge":        {"clipId", "rightId"},
 	"delete":       {"clipId"},
 	"volume":       {"clipId", "volume"},
 	"relink":       {"mediaId", "replacementId"},
@@ -207,7 +220,7 @@ func Apply(t Timeline, assets map[string]asset.Asset, op record.Record) (Timelin
 // ExtractClipID extracts targeted clip ID from an edit payload.
 func ExtractClipID(e Edit) (string, bool) {
 	switch e.Type {
-	case "move", "trim", "split", "delete", "volume":
+	case "move", "trim", "split", "merge", "delete", "volume":
 		var p struct {
 			ClipID    string `json:"clipId"`
 			ClipIDAlt string `json:"clip_id"`
@@ -229,6 +242,20 @@ func ExtractClipID(e Edit) (string, bool) {
 		if err := json.Unmarshal(e.Payload, &p); err == nil && p.Clip.ID != "" {
 			return p.Clip.ID, true
 		}
+	}
+	return "", false
+}
+
+// ExtractSplitRightID extracts the newly created right-hand clip ID from a split edit.
+func ExtractSplitRightID(e Edit) (string, bool) {
+	if e.Type != "split" {
+		return "", false
+	}
+	var p struct {
+		RightID string `json:"rightId"`
+	}
+	if err := json.Unmarshal(e.Payload, &p); err == nil && p.RightID != "" {
+		return p.RightID, true
 	}
 	return "", false
 }

@@ -586,8 +586,8 @@ func parseK6Output(scenario, out string) K6Metric {
 		m.ReqPerS, _ = strconv.ParseFloat(match[2], 64)
 	}
 
-	// Regex for p95 duration: "p(95)=53.45ms" or "p(95)=990.26µs"
-	p95Regex := regexp.MustCompile(`http_req_duration\.+p\(95\)=([\d\.]+)(µs|ms|s)`)
+	// Regex for p95 duration: "http_req_duration...: avg=... p(95)=53.45ms"
+	p95Regex := regexp.MustCompile(`http_req_duration[^\n]*p\(95\)=([\d\.]+)(µs|ms|s)`)
 	if match := p95Regex.FindStringSubmatch(out); len(match) >= 3 {
 		val, _ := strconv.ParseFloat(match[1], 64)
 		unit := match[2]

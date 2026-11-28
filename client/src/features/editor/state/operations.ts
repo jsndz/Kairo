@@ -10,7 +10,7 @@ export type Edit =
   | { type: 'add-track'; trackId: string; kind?: 'video' | 'audio' }
   | { type: 'delete-track'; trackId: string }
   | { type: 'rename'; name: string }
-  | { type: 'reset' | 'undo' | 'redo' }
+  | { type: 'reset' }
   | { type: 'relink'; mediaId: string; replacementId: string }
 
 export function edgeTrim(clip: Clip, sourceFrames: number, edge: 'left' | 'right', delta: number) {

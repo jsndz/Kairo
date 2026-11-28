@@ -5,6 +5,7 @@ import (
 	"slices"
 	"sync"
 	"testing"
+	"time"
 
 	"server/internal/app/collaboration"
 )
@@ -258,5 +259,64 @@ func TestAllOwners_Immutability(t *testing.T) {
 	}
 	if _, ok := fresh["c2"]; ok {
 		t.Fatal("expected c2 not present in fresh snapshot")
+	}
+}
+
+func TestClaimAtomic_AllOrNothing(t *testing.T) {
+	eng := collaboration.New()
+	eng.Claim("client-a", []string{"clip-1"})
+
+	granted, rejected := eng.ClaimAtomic("client-b", []string{"clip-1", "clip-2", "clip-3"})
+	if len(granted) != 0 {
+		t.Fatalf("expected 0 granted on atomic conflict, got %v", granted)
+	}
+	if !reflect.DeepEqual(rejected, []string{"clip-1"}) {
+		t.Fatalf("expected [clip-1] rejected, got %v", rejected)
+	}
+	if _, ok := eng.GetOwner("clip-2"); ok {
+		t.Fatal("expected clip-2 to remain unassigned after atomic rejection")
+	}
+
+	granted, rejected = eng.ClaimAtomic("client-b", []string{"clip-2", "clip-3"})
+	if !reflect.DeepEqual(granted, []string{"clip-2", "clip-3"}) || len(rejected) != 0 {
+		t.Fatalf("expected [clip-2, clip-3] granted, got granted=%v rejected=%v", granted, rejected)
+	}
+}
+
+func TestSetPreservedAndInheritOnSplit(t *testing.T) {
+	eng := collaboration.New()
+	eng.Claim("client-a", []string{"clip-1"})
+
+	if _, err := eng.SetPreserved("clip-1", "client-b", true); err == nil {
+		t.Fatal("expected non-owner preservation toggle to fail")
+	}
+
+	own, err := eng.SetPreserved("clip-1", "client-a", true)
+	if err != nil || !own.Preserved {
+		t.Fatalf("expected clip-1 preserved, got own=%+v err=%v", own, err)
+	}
+
+	if err := eng.InheritOnSplit("client-a", "clip-1", "clip-2"); err != nil {
+		t.Fatalf("InheritOnSplit failed: %v", err)
+	}
+
+	own2, ok := eng.GetOwnership("clip-2")
+	if !ok || own2.OwnerID != "client-a" || !own2.Preserved {
+		t.Fatalf("expected clip-2 to inherit owner and preservation, got %+v", own2)
+	}
+}
+
+func TestIdleDetection(t *testing.T) {
+	eng := collaboration.New()
+	eng.SetIdleThreshold(20 * time.Millisecond)
+	eng.UpdateActivity("client-a")
+
+	if eng.IsIdle("client-a", time.Now()) {
+		t.Fatal("expected client-a not idle immediately after activity")
+	}
+
+	time.Sleep(30 * time.Millisecond)
+	if !eng.IsIdle("client-a", time.Now()) {
+		t.Fatal("expected client-a to become idle after threshold")
 	}
 }
