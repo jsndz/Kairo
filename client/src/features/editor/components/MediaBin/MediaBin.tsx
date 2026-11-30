@@ -1,5 +1,5 @@
 import { memo, useRef, useState } from 'react'
-import { Search, Upload } from 'lucide-react'
+import { PanelLeftClose, Search, Upload } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import type { Asset, Media } from '../../state/model.ts'
 import { importMedia, useLocalMedia } from '../../media/mediaManager.ts'
@@ -10,10 +10,14 @@ export const MediaBin = memo(function MediaBin({
   assets,
   media,
   add,
+  title = 'Media',
+  onCollapse,
 }: {
   assets: Record<string, Asset>
   media: Media[]
   add: (media: Media) => void
+  title?: string
+  onCollapse?: () => void
 }) {
   const fileInput = useRef<HTMLInputElement>(null)
   const [search, setSearch] = useState('')
@@ -31,8 +35,15 @@ export const MediaBin = memo(function MediaBin({
   return (
     <aside className="media-panel" aria-label="Media library">
       <div className="panel-heading">
-        <h2>Media</h2>
-        <span className="technical">{media.length} ASSETS</span>
+        <h2>{title}</h2>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+          <span className="technical">{media.length} ASSETS</span>
+          {onCollapse && (
+            <Button variant="ghost" size="icon-sm" title="Collapse panel" aria-label="Collapse panel" onClick={onCollapse}>
+              <PanelLeftClose size={15} />
+            </Button>
+          )}
+        </div>
       </div>
       <div className="media-tools">
         <Button variant="outline" className="import-button" onClick={() => fileInput.current?.click()}>

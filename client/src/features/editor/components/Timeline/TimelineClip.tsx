@@ -1,8 +1,9 @@
 import { memo, useState } from 'react'
 import { useDraggable } from '@dnd-kit/core'
-import { timecode, type Asset, type Clip, type Media } from '../../state/model.ts'
+import { MAX_FRAMES, timecode, type Asset, type Clip, type Media } from '../../state/model.ts'
 import { useEditor } from '../../state/store.ts'
 import { calculateDragTransformX } from '../../domain/timeline/drag.ts'
+import { KAIRO_DND_MIME } from '../Sidebar/LibraryPanels.tsx'
 import { ClipContent } from './ClipContent.tsx'
 import { TrimHandle } from './TrimHandle.tsx'
 
@@ -11,15 +12,19 @@ export const TimelineClip = memo(function TimelineClip({
   asset,
   source,
   scale,
+  onContextMenu,
 }: {
   clip: Clip
-  asset: Asset
+  asset?: Asset
   source?: Media
   scale: number
+  onContextMenu?: (clip: Clip, x: number, y: number) => void
 }) {
-  const selected = useEditor(state => state.selected === clip.id)
+  const selected = useEditor(state => state.selected === clip.id || state.selectedIds.includes(clip.id))
   const peerSelected = useEditor(state => state.peerPresence?.selected === clip.id)
-  const select = useEditor(state => state.select)
+  const toggleSelect = useEditor(state => state.toggleSelect)
+  const trackLocked = useEditor(state => Boolean(state.project.tracks.find(t => t.id === clip.trackId)?.locked))
+  const dragFeedback = useEditor(state => (state.dragFeedback?.clipId === clip.id ? state.dragFeedback : null))
   const owner = useEditor(state => state.owners[clip.id])
   const ownershipState = useEditor(state => state.ownershipStates[clip.id])
   const myClientId = useEditor(state => state.myClientId)
@@ -32,11 +37,14 @@ export const TimelineClip = memo(function TimelineClip({
   const isPreserved = Boolean(ownershipState?.preserved)
   const isIdle = Boolean(ownershipState?.idle && !isPreserved)
 
+  const isLocked = isPeerOwner || trackLocked
+
   const { attributes, listeners, setNodeRef, transform } = useDraggable({
     id: clip.id,
-    disabled: isPeerOwner,
+    disabled: isLocked,
   })
   const [preview, setPreview] = useState<Clip | null>(null)
+  const [dropZone, setDropZone] = useState<'none' | 'in' | 'out' | 'body'>('none')
   const shown = preview ?? clip
 
   const ownershipClass = isPending
@@ -63,32 +71,151 @@ export const TimelineClip = memo(function TimelineClip({
         ? 'Owned by you'
         : 'Unassigned · Click to edit'
 
+  const clipKind = asset?.kind ?? clip.kind ?? 'video'
+  const clipLabel = asset?.name ?? clip.text?.text ?? 'Overlay'
+  const isMissing = !source && clip.kind !== 'text' && clip.kind !== 'subtitle'
+  const keyframeFrames = clip.keyframes
+    ? Array.from(new Set(Object.values(clip.keyframes).flat().map(k => k.frame)))
+    : []
+
   return (
     <div
       ref={setNodeRef}
-      className={`timeline-clip ${asset.kind} ${selected ? 'selected' : ''} ${peerSelected ? 'peer-selected' : ''} ${ownershipClass} ${source ? '' : 'missing'}`}
+      className={`timeline-clip ${clipKind} ${selected ? 'selected' : ''} ${peerSelected ? 'peer-selected' : ''} ${ownershipClass} ${isMissing ? 'missing' : ''} ${dragFeedback?.invalid ? 'drag-invalid' : ''} ${dropZone !== 'none' ? `drop-${dropZone}` : ''}`}
       style={{
         left: shown.at * scale,
         width: Math.max(4, shown.length * scale),
         transform: transform
-          ? `translateX(${calculateDragTransformX(clip.at, scale, transform.x)}px)`
+          ? `translate(${calculateDragTransformX(clip.at, scale, transform.x)}px, ${transform.y}px)`
           : undefined,
         backgroundImage: source?.poster
           ? `linear-gradient(180deg, color-mix(in srgb, var(--canvas) 84%, transparent), color-mix(in srgb, var(--clip-video) 46%, transparent)), url("${source.poster}")`
           : undefined,
       }}
+      onDragOver={e => {
+        if (!e.dataTransfer.types.includes(KAIRO_DND_MIME) || isLocked) return
+        e.preventDefault()
+        const rect = e.currentTarget.getBoundingClientRect()
+        const relX = (e.clientX - rect.left) / Math.max(1, rect.width)
+        setDropZone(relX < 0.25 ? 'in' : relX > 0.75 ? 'out' : 'body')
+      }}
+      onDragLeave={() => setDropZone('none')}
+      onDrop={e => {
+        setDropZone('none')
+        const raw = e.dataTransfer.getData(KAIRO_DND_MIME)
+        if (!raw || isLocked) return
+        e.preventDefault()
+        e.stopPropagation()
+        try {
+          const parsed = JSON.parse(raw) as { kind?: string; transition?: Clip['transitionIn']; color?: Clip['color'] }
+          if (parsed.kind === 'transition' && parsed.transition) {
+            const rect = e.currentTarget.getBoundingClientRect()
+            const isOut = e.clientX - rect.left > rect.width / 2
+            void dispatch({
+              type: 'clip-style',
+              clipId: clip.id,
+              fadeIn: clip.fadeIn ?? 0,
+              fadeOut: clip.fadeOut ?? 0,
+              opacity: clip.opacity,
+              scale: clip.scale ?? 1,
+              x: clip.x ?? 0,
+              y: clip.y ?? 0,
+              speed: clip.speed ?? 1,
+              rotation: clip.rotation ?? 0,
+              crop: clip.crop,
+              fitMode: clip.fitMode,
+              color: clip.color,
+              text: clip.text,
+              keyframes: clip.keyframes,
+              transitionIn: isOut ? clip.transitionIn : parsed.transition,
+              transitionOut: isOut ? parsed.transition : clip.transitionOut,
+            })
+          } else if (parsed.kind === 'effect' && parsed.color) {
+            void dispatch({
+              type: 'clip-style',
+              clipId: clip.id,
+              fadeIn: clip.fadeIn ?? 0,
+              fadeOut: clip.fadeOut ?? 0,
+              opacity: clip.opacity,
+              scale: clip.scale ?? 1,
+              x: clip.x ?? 0,
+              y: clip.y ?? 0,
+              speed: clip.speed ?? 1,
+              rotation: clip.rotation ?? 0,
+              crop: clip.crop,
+              fitMode: clip.fitMode,
+              color: parsed.color,
+              text: clip.text,
+              keyframes: clip.keyframes,
+              transitionIn: clip.transitionIn,
+              transitionOut: clip.transitionOut,
+            })
+          }
+        } catch {
+          /* Ignore invalid drop payload. */
+        }
+      }}
+      onContextMenu={event => {
+        event.preventDefault()
+        event.stopPropagation()
+        if (!selected) toggleSelect(clip.id, false)
+        onContextMenu?.(clip, event.clientX, event.clientY)
+      }}
     >
+      {dragFeedback && (
+        <span className={`drag-time-badge ${dragFeedback.invalid ? 'invalid' : ''}`}>
+          {timecode(dragFeedback.at)}
+          {dragFeedback.invalid ? ' · Overlap' : ''}
+        </span>
+      )}
       <button
         type="button"
-        {...(isPeerOwner ? {} : attributes)}
-        {...(isPeerOwner ? {} : listeners)}
+        {...(isLocked ? {} : attributes)}
+        {...(isLocked ? {} : listeners)}
         aria-pressed={selected}
         className="clip-body"
-        title={`${asset.name} · ${timecode(shown.length)} · ${ownershipTitle}`}
-        onClick={() => select(clip.id)}
+        title={`${clipLabel} · ${timecode(shown.length)} · ${ownershipTitle}`}
+        onClick={event => toggleSelect(clip.id, event.shiftKey)}
       >
         <ClipContent asset={asset} source={source} clip={shown} />
       </button>
+      {clip.transitionIn && (
+        <span
+          className="clip-trans-badge in"
+          title={`Transition In: ${clip.transitionIn.type} (${(clip.transitionIn.durationFrames / 30).toFixed(1)}s)`}
+        >
+          {clip.transitionIn.type}
+        </span>
+      )}
+      {clip.transitionOut && (
+        <span
+          className="clip-trans-badge out"
+          title={`Transition Out: ${clip.transitionOut.type} (${(clip.transitionOut.durationFrames / 30).toFixed(1)}s)`}
+        >
+          {clip.transitionOut.type}
+        </span>
+      )}
+      {clip.color?.preset && clip.color.preset !== 'none' && (
+        <span className="clip-fx-badge" title={`Effect: ${clip.color.preset}`}>
+          FX: {clip.color.preset}
+        </span>
+      )}
+      {keyframeFrames.map(kfFrame => (
+        <span
+          key={kfFrame}
+          aria-hidden="true"
+          style={{
+            position: 'absolute',
+            bottom: 3,
+            left: Math.max(2, kfFrame * scale - 3),
+            width: 6,
+            height: 6,
+            backgroundColor: '#facc15',
+            transform: 'rotate(45deg)',
+            pointerEvents: 'none',
+          }}
+        />
+      ))}
 
       {/* Ownership tag badge */}
       {isPeerOwner && isPreserved && <span className="clip-ownership-badge preserved">Preserved 🔒</span>}
@@ -113,14 +240,13 @@ export const TimelineClip = memo(function TimelineClip({
         </button>
       )}
 
-      {selected &&
-        !isPeerOwner &&
+      {!isLocked &&
         (['left', 'right'] as const).map(edge => (
           <TrimHandle
             key={edge}
             edge={edge}
             clip={clip}
-            assetFrames={asset.frames}
+            assetFrames={asset?.frames ?? MAX_FRAMES}
             scale={scale}
             onPreview={setPreview}
             onCommit={trimUpdate => {

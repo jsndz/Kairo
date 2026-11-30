@@ -14,7 +14,7 @@ export function useRulerScrub({
   const frame = usePlaybackFrame(player)
 
   function seek(value: number) {
-    const target = clampFrame(value, frames - 1)
+    const target = clampFrame(value, Math.max(0, frames - 1))
     player.current?.seekTo(target)
   }
 

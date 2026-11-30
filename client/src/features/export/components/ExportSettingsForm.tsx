@@ -11,7 +11,7 @@ import {
 import { Button } from '@/components/ui/button'
 import { useExportStore } from '../state/useExportStore.ts'
 import type { FrameRate, Quality, Resolution } from '../domain/types.ts'
-import type { Clip, Media, Track } from '../../editor/state/model.ts'
+import { duration, type Clip, type Media, type Track } from '../../editor/state/model.ts'
 
 type Props = {
   revision: number
@@ -66,6 +66,20 @@ export function ExportSettingsForm({
   }
 
   const isLocalUnsupported = accelerationMode === 'unsupported'
+  const totalSec = duration(clips ?? []) / 30
+  const mbps =
+    settings.resolution === '4k'
+      ? settings.quality === 'high'
+        ? 35
+        : 20
+      : settings.resolution === '1080p'
+        ? settings.quality === 'high'
+          ? 12
+          : 8
+        : settings.quality === 'high'
+          ? 6
+          : 4
+  const estMB = ((totalSec * mbps) / 8).toFixed(1)
 
   return (
     <form onSubmit={handleSubmit} className="flex flex-col gap-5">
@@ -246,6 +260,10 @@ export function ExportSettingsForm({
       </div>
 
       {/* Submit Button */}
+      <div className="flex items-center justify-between text-xs text-body-mid pt-1">
+        <span>Estimated output size</span>
+        <span className="technical">~{estMB} MB ({totalSec.toFixed(1)}s)</span>
+      </div>
       <div className="pt-2">
         <Button
           type="submit"

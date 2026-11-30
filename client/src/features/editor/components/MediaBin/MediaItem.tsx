@@ -1,6 +1,7 @@
 import { AudioLines, Film, Image, Plus } from 'lucide-react'
 import { timecode, type Asset, type Media } from '../../state/model.ts'
 import { retryMedia } from '../../media/mediaManager.ts'
+import { KAIRO_DND_MIME } from '../Sidebar/LibraryPanels.tsx'
 
 export function MediaItem({
   asset,
@@ -18,9 +19,13 @@ export function MediaItem({
   return (
     <button
       type="button"
+      draggable={!failed}
       className={'media-row ' + (failed ? 'upload-error' : '')}
+      onDragStart={e => {
+        e.dataTransfer.setData(KAIRO_DND_MIME, JSON.stringify({ kind: 'media', mediaId: asset.id }))
+      }}
       onClick={() => onAdd(asset)}
-      title={'Add ' + asset.name + ' to timeline'}
+      title={'Click or drag ' + asset.name + ' onto any timeline track'}
     >
       <span className={'media-thumb ' + asset.kind}>
         {asset.poster ? (

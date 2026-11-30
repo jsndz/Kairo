@@ -23,8 +23,10 @@ type Asset struct {
 	ID        string    `json:"id"`
 	Bucket    string    `json:"bucket"`
 	ObjectKey string    `json:"objectKey"`
-	Status    string    `json:"status"` // "pending", "uploading", "completed", "failed"
-	CreatedAt time.Time `json:"createdAt"`
+	Status      string    `json:"status"` // "pending", "uploading", "completed", "failed"
+	ProxyKey    string    `json:"proxyKey,omitempty"`
+	ProxyStatus string    `json:"proxyStatus,omitempty"` // "pending", "ready", "failed"
+	CreatedAt   time.Time `json:"createdAt"`
 	Attempt   string    `json:"attempt,omitempty"`
 }
 

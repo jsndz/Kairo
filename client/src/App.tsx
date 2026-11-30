@@ -1,9 +1,10 @@
-import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useRef, useState, type CSSProperties } from 'react'
 import type { PlayerRef } from '@remotion/player'
-import { Aperture, ArrowLeft, Check, Download, FolderPlus, Redo2, Share2, Undo2 } from 'lucide-react'
+import { Aperture, ArrowLeft, Check, Download, FolderPlus, PanelRightOpen, Redo2, Share2, Undo2 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import {
-  MediaBin,
+  ToolSidebar,
+  LibraryDrawer,
   Preview,
   Timeline,
   Inspector,
@@ -16,7 +17,9 @@ import {
   useAvailableMedia,
   useNoticeDismiss,
   useKeyboardShortcuts,
+  useWorkspaceLayout,
   exportProjectToJSON,
+  type SidebarTab,
 } from './features/editor'
 import { ExportDialogProvider, ExportModal, ExportTriggerButton, useExportStore } from './features/export'
 import { Lobby, saveRecentRoom } from './features/lobby'
@@ -29,8 +32,12 @@ function EditorView({ roomId }: { roomId: string }) {
   const player = useRef<PlayerRef>(null)
   const [copied, setCopied] = useState(false)
   const [shortcutsOpen, setShortcutsOpen] = useState(false)
+  const [sidebarTab, setSidebarTab] = useState<SidebarTab>('media')
   const showShortcuts = useCallback(() => setShortcutsOpen(true), [])
   const exportOpen = useExportStore(state => state.isOpen)
+  const [timelineContentHeight, setTimelineContentHeight] = useState<number | undefined>(undefined)
+  const { layout, startResize, resetDivider, setMediaCollapsed, setInspectorCollapsed } =
+    useWorkspaceLayout(timelineContentHeight)
 
   const project = useEditor(state => state.project)
   const canUndo = useEditor(state => state.canUndo)
@@ -104,7 +111,16 @@ function EditorView({ roomId }: { roomId: string }) {
   }
 
   return (
-    <main className="dark editor-shell editor-shell-ready">
+    <main
+      className="dark editor-shell editor-shell-ready"
+      style={
+        {
+          '--media-w': layout.mediaCollapsed ? '0px' : `${layout.mediaWidth}px`,
+          '--inspector-w': layout.inspectorCollapsed ? '32px' : `${layout.inspectorWidth}px`,
+          '--timeline-h': `${layout.timelineHeight}px`,
+        } as CSSProperties
+      }
+    >
       <header className="editor-header">
         <div className="editor-room-controls">
           <Button
@@ -213,10 +229,68 @@ function EditorView({ roomId }: { roomId: string }) {
           <ExportTriggerButton />
         </div>
       </header>
-      <Preview clips={project.clips} tracks={project.tracks} media={available} player={player} onMediaError={markFailed} />
-      <Timeline media={available} player={player} />
-      <MediaBin assets={project.assets} media={available} add={add} />
-      <Inspector media={available} />
+      <div className="editor-workspace">
+        <ToolSidebar
+          activeTab={sidebarTab}
+          collapsed={layout.mediaCollapsed}
+          onSelectTab={tab => {
+            if (!layout.mediaCollapsed && sidebarTab === tab) {
+              setMediaCollapsed(true)
+            } else {
+              setSidebarTab(tab)
+              setMediaCollapsed(false)
+            }
+          }}
+        />
+        {!layout.mediaCollapsed && (
+          <LibraryDrawer
+            tab={sidebarTab}
+            media={available}
+            playheadFrame={player.current?.getCurrentFrame() ?? 0}
+            onAdd={add}
+            onCollapse={() => setMediaCollapsed(true)}
+          />
+        )}
+        <div
+          className="panel-resizer-v"
+          role="separator"
+          aria-orientation="vertical"
+          title="Drag to resize · Double-click to reset"
+          onPointerDown={startResize('media')}
+          onDoubleClick={() => resetDivider('media')}
+        />
+        <Preview clips={project.clips} tracks={project.tracks} media={available} player={player} onMediaError={markFailed} />
+        <div
+          className="panel-resizer-v"
+          role="separator"
+          aria-orientation="vertical"
+          title="Drag to resize · Double-click to reset"
+          onPointerDown={startResize('inspector')}
+          onDoubleClick={() => resetDivider('inspector')}
+        />
+        {layout.inspectorCollapsed ? (
+          <button
+            type="button"
+            className="collapsed-inspector-tab"
+            title="Expand Inspector"
+            aria-label="Expand Inspector"
+            onClick={() => setInspectorCollapsed(false)}
+          >
+            <PanelRightOpen size={15} />
+          </button>
+        ) : (
+          <Inspector media={available} />
+        )}
+      </div>
+      <div
+        className="panel-resizer-h"
+        role="separator"
+        aria-orientation="horizontal"
+        title="Drag to resize timeline · Double-click to reset"
+        onPointerDown={startResize('timeline')}
+        onDoubleClick={() => resetDivider('timeline')}
+      />
+      <Timeline media={available} player={player} onContentHeightChange={setTimelineContentHeight} />
       <PermissionPrompt />
       <ConsensusModal />
       <ExportModal

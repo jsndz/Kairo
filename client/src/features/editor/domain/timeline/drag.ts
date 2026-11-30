@@ -1,4 +1,23 @@
-import { MAX_FRAMES } from '../../state/model.ts'
+import { MAX_FRAMES, type Clip } from '../../state/model.ts'
+
+/**
+ * Checks if placing a clip at `nextAt` overlaps any other clip on the same track.
+ */
+export function hasTrackOverlap(
+  clips: Clip[],
+  movingClip: Clip,
+  nextAt: number,
+  excludeIds: ReadonlySet<string> = new Set([movingClip.id]),
+): boolean {
+  const nextEnd = nextAt + movingClip.length
+  return clips.some(
+    other =>
+      other.trackId === movingClip.trackId &&
+      !excludeIds.has(other.id) &&
+      nextAt < other.at + other.length &&
+      nextEnd > other.at,
+  )
+}
 
 /**
  * Calculates the target start frame (`at`) for a clip drag, clamped within timeline boundaries.

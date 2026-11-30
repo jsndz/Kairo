@@ -1,5 +1,7 @@
 export * from './Inspector'
 export * from './MediaBin'
+export * from './Sidebar/ToolSidebar.tsx'
+export * from './Sidebar/LibraryPanels.tsx'
 export * from './Preview'
 export * from './Timeline'
 export * from './Waveform'

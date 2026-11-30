@@ -1,6 +1,6 @@
 import react, { reactCompilerPreset } from '@vitejs/plugin-react'
 import babel from '@rolldown/plugin-babel'
-import { defineConfig, type ProxyOptions } from 'vite'
+import { createLogger, defineConfig, type ProxyOptions } from 'vite'
 import tailwindcss from '@tailwindcss/vite'
 import path from "path";
 
@@ -30,7 +30,18 @@ const proxy: Record<string, ProxyOptions> = {
   },
 }
 
+const logger = createLogger()
+const baseError = logger.error.bind(logger)
+logger.error = (msg, options) => {
+  const code = (options?.error as NodeJS.ErrnoException | undefined)?.code
+  if (msg.includes('ws proxy') && (code === 'EPIPE' || code === 'ECONNRESET' || msg.includes('EPIPE') || msg.includes('ECONNRESET'))) {
+    return
+  }
+  baseError(msg, options)
+}
+
 export default defineConfig({
+  customLogger: logger,
   server: { proxy, strictPort: true },
   preview: { proxy },
   plugins: [

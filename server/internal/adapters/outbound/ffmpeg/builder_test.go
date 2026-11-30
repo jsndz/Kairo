@@ -257,3 +257,49 @@ func TestBuildAudioAndConcatMuxArgs(t *testing.T) {
 		t.Fatalf("expected concat+copy+faststart mux args, got: %s", muxCmd)
 	}
 }
+
+func TestBuildAudioAndVideoEffects_MutedTrackFadeTransformSpeed(t *testing.T) {
+	opacity := 0.6
+	manifest := export.Manifest{
+		Timeline: timeline.Timeline{
+			Tracks: []timeline.Track{
+				{ID: "v1", Kind: "video"},
+				{ID: "a1", Kind: "audio", Muted: true},
+				{ID: "a2", Kind: "audio", Muted: false},
+			},
+			Clips: []timeline.Clip{
+				{ID: "cv", TrackID: "v1", MediaID: "mv", At: 0, Length: 60, Volume: 0.0, Opacity: &opacity, Scale: 0.5, X: 20, Y: -10, Speed: 1.5},
+				{ID: "ca_muted", TrackID: "a1", MediaID: "ma", At: 0, Length: 60, Volume: 1.0},
+				{ID: "ca_live", TrackID: "a2", MediaID: "ma", At: 0, Length: 60, Volume: 0.8, FadeIn: 15, FadeOut: 15, Speed: 1.5},
+			},
+		},
+		Assets: map[string]asset.Asset{
+			"mv": {ID: "mv", Source: asset.Source{Kind: "video"}},
+			"ma": {ID: "ma", Source: asset.Source{Kind: "audio"}},
+		},
+		Settings: export.DefaultSettings(),
+	}
+	cfg := ffmpeg.PipelineConfig{
+		Manifest:       manifest,
+		SourcePaths:    map[string]string{"mv": "/tmp/mv.mp4", "ma": "/tmp/ma.mp3"},
+		SourceHasAudio: map[string]bool{"mv": false, "ma": true},
+		SourceHasVideo: map[string]bool{"mv": true, "ma": false},
+		OutputPath:     "/tmp/out.mp4",
+	}
+
+	plan := ffmpeg.BuildRenderPlan(manifest, cfg.SourceHasAudio, cfg.SourceHasVideo)
+	if len(plan.AudioClips) != 1 || plan.AudioClips[0].ID != "ca_live" {
+		t.Fatalf("expected muted track clip excluded from audio clips, got %+v", plan.AudioClips)
+	}
+
+	args, err := ffmpeg.BuildFFmpegArgs(cfg)
+	if err != nil {
+		t.Fatalf("BuildFFmpegArgs failed: %v", err)
+	}
+	cmd := strings.Join(args, " ")
+	for _, want := range []string{"colorchannelmixer=aa=0.6000", "overlay=x=(W-w)/2+20:y=(H-h)/2+-10", "afade=t=in:st=0:d=0.5000", "afade=t=out:", "atempo=1.5000"} {
+		if !strings.Contains(cmd, want) {
+			t.Fatalf("expected %q in ffmpeg cmd, got: %s", want, cmd)
+		}
+	}
+}

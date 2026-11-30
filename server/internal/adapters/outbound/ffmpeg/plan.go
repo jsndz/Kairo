@@ -36,8 +36,12 @@ type RenderPlan struct {
 // BuildRenderPlan parses the manifest timeline and calculates output geometry, duration, and active clips.
 func BuildRenderPlan(manifest export.Manifest, hasAudio, hasVideo map[string]bool) RenderPlan {
 	trackOrder := make(map[string]int, len(manifest.Timeline.Tracks))
+	trackMuted := make(map[string]bool, len(manifest.Timeline.Tracks))
+	trackKinds := make(map[string]string, len(manifest.Timeline.Tracks))
 	for i, tr := range manifest.Timeline.Tracks {
 		trackOrder[tr.ID] = i
+		trackMuted[tr.ID] = tr.Muted
+		trackKinds[tr.ID] = tr.Kind
 	}
 
 	ordered := make([]timeline.Clip, len(manifest.Timeline.Clips))
@@ -54,18 +58,24 @@ func BuildRenderPlan(manifest export.Manifest, hasAudio, hasVideo map[string]boo
 		if end > maxFrames {
 			maxFrames = end
 		}
+		if clip.Kind == "text" || clip.Kind == "subtitle" {
+			if trackKinds[clip.TrackID] == "video" || trackKinds[clip.TrackID] == "subtitle" {
+				videoClips = append(videoClips, clip)
+			}
+			continue
+		}
 		a, ok := manifest.Assets[clip.MediaID]
 		if !ok {
 			continue
 		}
-		if a.Kind == "image" || (a.Kind == "video" && (hasVideo == nil || hasVideo[clip.MediaID])) {
+		if trackKinds[clip.TrackID] == "video" && (a.Kind == "image" || (a.Kind == "video" && (hasVideo == nil || hasVideo[clip.MediaID]))) {
 			videoClips = append(videoClips, clip)
 		}
 		hasAudioStream := true
 		if hasAudio != nil {
 			hasAudioStream = hasAudio[clip.MediaID]
 		}
-		if (a.Kind == "audio" || a.Kind == "video") && hasAudioStream && clip.Volume > 0 {
+		if (a.Kind == "audio" || a.Kind == "video") && hasAudioStream && clip.Volume > 0 && !trackMuted[clip.TrackID] {
 			audioClips = append(audioClips, clip)
 		}
 	}

@@ -1,4 +1,13 @@
-import { MAX_FRAMES, type Clip } from './model.ts'
+import {
+  MAX_FRAMES,
+  type Clip,
+  type ColorGrade,
+  type CropRect,
+  type Keyframe,
+  type Marker,
+  type TextOverlay,
+  type Transition,
+} from './model.ts'
 
 export type Edit =
   | { type: 'add'; clip: Clip }
@@ -6,9 +15,36 @@ export type Edit =
   | { type: 'trim'; clipId: string; at: number; offset: number; length: number }
   | { type: 'split'; clipId: string; frame: number; rightId: string }
   | { type: 'delete'; clipId: string }
+  | { type: 'ripple-delete'; clipId: string }
+  | { type: 'ripple-restore'; clip: Clip }
   | { type: 'volume'; clipId: string; volume: number }
-  | { type: 'add-track'; trackId: string; kind?: 'video' | 'audio' }
+  | {
+      type: 'clip-style'
+      clipId: string
+      fadeIn?: number
+      fadeOut?: number
+      opacity?: number
+      scale?: number
+      x?: number
+      y?: number
+      speed?: number
+      rotation?: number
+      crop?: CropRect
+      fitMode?: 'contain' | 'cover' | 'fill'
+      color?: ColorGrade
+      text?: TextOverlay
+      keyframes?: Record<string, Keyframe[]>
+      transitionIn?: Transition
+      transitionOut?: Transition
+    }
+  | { type: 'add-track'; trackId: string; kind?: 'video' | 'audio' | 'subtitle' }
   | { type: 'delete-track'; trackId: string }
+  | { type: 'track-state'; trackId: string; muted: boolean; locked: boolean }
+  | { type: 'rename-track'; trackId: string; name: string }
+  | { type: 'reorder-tracks'; trackIds: string[] }
+  | { type: 'canvas-size'; width: number; height: number }
+  | { type: 'add-marker'; marker: Marker }
+  | { type: 'delete-marker'; markerId: string }
   | { type: 'rename'; name: string }
   | { type: 'reset' }
   | { type: 'relink'; mediaId: string; replacementId: string }

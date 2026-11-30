@@ -77,6 +77,9 @@ func ValidateTimelineForExport(t timeline.Timeline, assets map[string]asset.Asse
 
 	usedAssets := make(map[string]asset.Asset)
 	for _, clip := range t.Clips {
+		if clip.Kind == "text" || clip.Kind == "subtitle" {
+			continue
+		}
 		a, ok := assets[clip.MediaID]
 		if !ok {
 			return nil, fmt.Errorf("%w: asset %q referenced by clip %q not found", domErrors.ErrInvalid, clip.MediaID, clip.ID)
