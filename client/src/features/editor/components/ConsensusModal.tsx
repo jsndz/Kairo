@@ -30,25 +30,25 @@ export function ConsensusModal() {
 
   return (
     <div
-      className="fixed inset-0 bg-black/60 backdrop-blur-xs flex items-center justify-center z-50 p-4"
+      className="fixed inset-0 bg-canvas/60 backdrop-blur-xs flex items-center justify-center z-50 p-4"
       role="dialog"
       aria-modal="true"
     >
-      <div className="bg-neutral-900 border border-neutral-700 rounded-xl p-6 max-w-md w-full shadow-2xl">
+      <div className="bg-canvas-card border border-canvas-mid rounded-sm p-6 max-w-md w-full">
         <div className="flex items-start gap-4">
-          <div className="p-3 bg-sky-500/15 text-sky-400 rounded-lg shrink-0">
+          <div className="p-3 bg-accent-breeze/15 text-accent-breeze rounded-sm shrink-0">
             {isProposer ? <Loader2 size={24} className="animate-spin" /> : <GitPullRequest size={24} />}
           </div>
           <div className="flex-1 min-w-0">
             <div className="flex items-center justify-between">
-              <h3 className="text-base font-semibold text-neutral-100">
+              <h3 className="text-base font-semibold text-foreground">
                 {isProposer ? 'Proposal Awaiting Peer' : 'Consensus Proposal'}
               </h3>
-              <span className="text-xs font-mono text-sky-400 bg-sky-500/15 px-2 py-0.5 rounded">
+              <span className="text-xs font-mono text-accent-breeze bg-accent-breeze/15 px-2 py-0.5 rounded">
                 {remaining}s
               </span>
             </div>
-            <p className="text-sm text-neutral-400 mt-1">
+            <p className="text-sm text-body mt-1">
               {isProposer
                 ? 'You proposed a project-wide structural change. Waiting for peer agreement.'
                 : 'Peer proposed a project-wide structural change. Both editors must agree before it can take effect.'}
@@ -56,17 +56,17 @@ export function ConsensusModal() {
           </div>
         </div>
 
-        <div className="mt-4 p-3 bg-neutral-950 border border-neutral-800 rounded-lg flex items-center gap-3">
-          <AlertTriangle size={16} className="text-amber-400 shrink-0" />
+        <div className="mt-4 p-3 bg-canvas border border-hairline rounded-sm flex items-center gap-3">
+          <AlertTriangle size={16} className="text-accent-sunset-soft shrink-0" />
           <div className="min-w-0">
-            <div className="text-xs font-medium text-neutral-500 uppercase tracking-wider">Proposed Mutation</div>
-            <div className="text-sm font-semibold text-neutral-200 truncate">{description}</div>
+            <div className="text-xs font-medium text-body-mid uppercase tracking-wider">Proposed Mutation</div>
+            <div className="text-sm font-semibold text-foreground truncate">{description}</div>
           </div>
         </div>
 
         {proposal.warning && (
-          <div className="mt-3 p-3 bg-amber-500/10 border border-amber-500/30 rounded-lg flex items-start gap-2.5 text-xs text-amber-200">
-            <AlertTriangle size={15} className="text-amber-400 shrink-0 mt-0.5" />
+          <div className="mt-3 p-3 bg-accent-sunset-soft/10 border border-accent-sunset-soft/30 rounded-sm flex items-start gap-2.5 text-xs text-accent-sunset-soft">
+            <AlertTriangle size={15} className="text-accent-sunset-soft shrink-0 mt-0.5" />
             <span>{proposal.warning}</span>
           </div>
         )}
@@ -76,7 +76,7 @@ export function ConsensusModal() {
             <Button
               variant="outline"
               size="sm"
-              className="text-neutral-300 border-neutral-700 hover:bg-neutral-800"
+              className="text-body border-canvas-mid hover:bg-canvas-soft"
               onClick={() => voteConsensus(proposal.proposalId, false)}
             >
               <X size={15} className="mr-1.5" /> Cancel Proposal
@@ -86,14 +86,13 @@ export function ConsensusModal() {
               <Button
                 variant="ghost"
                 size="sm"
-                className="text-neutral-400 hover:text-neutral-100 hover:bg-neutral-800"
+                className="text-body hover:text-foreground hover:bg-canvas-soft"
                 onClick={() => voteConsensus(proposal.proposalId, false)}
               >
                 <X size={15} className="mr-1.5" /> Reject
               </Button>
               <Button
                 size="sm"
-                className="bg-sky-600 hover:bg-sky-500 text-white font-medium"
                 onClick={() => voteConsensus(proposal.proposalId, true)}
               >
                 <Check size={15} className="mr-1.5" /> Approve ({remaining}s)

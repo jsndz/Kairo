@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useRef, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import type { PlayerRef } from '@remotion/player'
 import { Aperture, ArrowLeft, Check, Download, FolderPlus, Redo2, Share2, Undo2 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
@@ -9,6 +9,7 @@ import {
   Inspector,
   PermissionPrompt,
   ConsensusModal,
+  KeyboardShortcutHelp,
   restoreMedia,
   useLocalMedia,
   useEditor,
@@ -17,7 +18,7 @@ import {
   useKeyboardShortcuts,
   exportProjectToJSON,
 } from './features/editor'
-import { ExportModal, ExportTriggerButton } from './features/export'
+import { ExportDialogProvider, ExportModal, ExportTriggerButton, useExportStore } from './features/export'
 import { Lobby, saveRecentRoom } from './features/lobby'
 import { parseRoute, type Route } from './route'
 import './App.css'
@@ -27,12 +28,16 @@ const LandingPage = lazy(() => import('./features/landing/LandingPage'))
 function EditorView({ roomId }: { roomId: string }) {
   const player = useRef<PlayerRef>(null)
   const [copied, setCopied] = useState(false)
+  const [shortcutsOpen, setShortcutsOpen] = useState(false)
+  const showShortcuts = useCallback(() => setShortcutsOpen(true), [])
+  const exportOpen = useExportStore(state => state.isOpen)
 
   const project = useEditor(state => state.project)
   const canUndo = useEditor(state => state.canUndo)
   const canRedo = useEditor(state => state.canRedo)
   const connected = useEditor(state => state.connected)
   const peerPresence = useEditor(state => state.peerPresence)
+  const consensusOpen = useEditor(state => Boolean(state.activeConsensus))
   const files = useLocalMedia(state => state.files)
   const notice = useEditor(state => state.notice)
   const setNotice = useEditor(state => state.setNotice)
@@ -58,7 +63,7 @@ function EditorView({ roomId }: { roomId: string }) {
   }, [ready, roomId, project.name])
 
   useNoticeDismiss(notice, setNotice)
-  useKeyboardShortcuts(player, ready)
+  useKeyboardShortcuts(player, ready && connected && !exportOpen && !shortcutsOpen && !consensusOpen, showShortcuts)
 
   function handleDownloadProject() {
     exportProjectToJSON(project)
@@ -99,20 +104,21 @@ function EditorView({ roomId }: { roomId: string }) {
   }
 
   return (
-    <main className="dark editor-shell">
+    <main className="dark editor-shell editor-shell-ready">
       <header className="editor-header">
-        <div className="flex items-center gap-3">
+        <div className="editor-room-controls">
           <Button
             variant="ghost"
             size="sm"
             onClick={handleLeaveRoom}
-            className="gap-1.5 px-2 text-xs text-[#9b9aa8] hover:text-white"
+            className="leave-room-button gap-1.5 px-2 text-xs text-body"
+            aria-label="Leave Room"
             title="Leave Room"
           >
             <ArrowLeft size={15} />
             <span>Leave Room</span>
           </Button>
-          <div className="h-4 w-px bg-[#282830]" />
+          <div className="h-4 w-px bg-hairline" />
           <div className="brand">
             <span className="brand-mark">
               <Aperture size={18} />
@@ -137,12 +143,13 @@ function EditorView({ roomId }: { roomId: string }) {
               if (event.key === 'Enter') event.currentTarget.blur()
             }}
           />
-          <span className={`local-status ${connected ? 'text-emerald-400' : 'text-amber-400'}`}>
-            <Check size={13} /> {connected ? 'Room Active' : 'Connecting…'}
+          <span className={`local-status ${connected ? 'text-body' : 'text-accent-sunset-soft'}`}>
+            <span className="status-marker bg-accent-sunset" aria-hidden="true" />
+            {connected ? 'Room Active' : 'Connecting…'}
           </span>
           {peerPresence && (
-            <span className="local-status text-sky-400 font-medium" title="Peer connected">
-              ● Peer in room
+            <span className="local-status text-accent-twilight" title="Peer connected">
+              <span className="status-marker bg-accent-twilight" aria-hidden="true" /> Peer in room
             </span>
           )}
         </div>
@@ -152,10 +159,11 @@ function EditorView({ roomId }: { roomId: string }) {
             variant="outline"
             size="sm"
             onClick={handleShareLink}
-            className="gap-1.5 px-2.5 text-xs border-[#282830] text-[#9b9aa8] hover:text-white hover:bg-[#202027]"
+            className="share-invite-button gap-1.5 px-2.5 text-xs"
+            aria-label={copied ? 'Copied Link!' : 'Share Invite'}
             title="Copy invite link to clipboard"
           >
-            {copied ? <Check size={14} className="text-emerald-400" /> : <Share2 size={14} />}
+            {copied ? <Check size={14} className="text-accent-sunset" /> : <Share2 size={14} />}
             <span>{copied ? 'Copied Link!' : 'Share Invite'}</span>
           </Button>
           <div className="history-actions">
@@ -198,18 +206,17 @@ function EditorView({ roomId }: { roomId: string }) {
           >
             <FolderPlus />
           </Button>
-          <Button className="download-button" aria-label="Download project data" onClick={handleDownloadProject}>
+          <Button variant="outline" className="download-button" aria-label="Download project data" onClick={handleDownloadProject}>
             <Download /> <span>Download</span>
           </Button>
+          <KeyboardShortcutHelp open={shortcutsOpen} onOpenChange={setShortcutsOpen} />
           <ExportTriggerButton />
         </div>
       </header>
-      <div className="workspace">
-        <MediaBin assets={project.assets} media={available} add={add} />
-        <Preview clips={project.clips} tracks={project.tracks} media={available} player={player} onMediaError={markFailed} />
-        <Inspector media={available} />
-      </div>
+      <Preview clips={project.clips} tracks={project.tracks} media={available} player={player} onMediaError={markFailed} />
       <Timeline media={available} player={player} />
+      <MediaBin assets={project.assets} media={available} add={add} />
+      <Inspector media={available} />
       <PermissionPrompt />
       <ConsensusModal />
       <ExportModal
@@ -239,15 +246,15 @@ function EditorView({ roomId }: { roomId: string }) {
       )}
       {ready && !connected && (
         <div
-          className="fixed inset-0 bg-black/60 backdrop-blur-xs flex items-center justify-center z-50"
+          className="fixed inset-0 bg-canvas/60 backdrop-blur-xs flex items-center justify-center z-50"
           role="alert"
         >
-          <div className="bg-neutral-900 border border-neutral-700 rounded-lg p-6 max-w-sm text-center shadow-xl">
-            <h3 className="font-semibold text-lg text-neutral-100 mb-2">Connection Lost</h3>
-            <p className="text-neutral-400 text-sm mb-4">
+          <div className="bg-canvas-card border border-canvas-mid rounded-sm p-6 max-w-sm text-center">
+            <h3 className="font-semibold text-lg text-foreground mb-2">Connection Lost</h3>
+            <p className="text-body text-sm mb-4">
               Reconnecting to the collaboration room… Editing is paused until connection is restored.
             </p>
-            <div className="inline-block animate-spin w-5 h-5 border-2 border-emerald-500 border-t-transparent rounded-full" />
+            <div className="inline-block motion-safe:animate-spin w-5 h-5 border-2 border-accent-sunset border-t-transparent rounded-full" />
           </div>
         </div>
       )}
@@ -281,7 +288,11 @@ function App() {
   }
 
   if (route.view === 'editor') {
-    return <EditorView roomId={route.roomId} />
+    return (
+      <ExportDialogProvider>
+        <EditorView roomId={route.roomId} />
+      </ExportDialogProvider>
+    )
   }
 
   return (

@@ -20,7 +20,7 @@ import (
 
 var _ ports.ExportService = (*Service)(nil)
 
-// Service orchestrates export requests, queueing, and sequential rendering.
+// Service orchestrates export requests, queueing, and parallel rendering.
 type Service struct {
 	mu              sync.Mutex
 	projectReader   ports.ProjectReader
@@ -48,10 +48,11 @@ type Config struct {
 	ObjectStore     ports.ObjectStore
 	ScratchBaseDir  string
 	QueueCapacity   int
+	WorkerCount     int
 	Logger          *slog.Logger
 }
 
-// New creates and starts a sequential export service.
+// New creates and starts a parallel export service.
 func New(cfg Config) (*Service, error) {
 	if cfg.ScratchBaseDir == "" {
 		cfg.ScratchBaseDir = filepath.Join(os.TempDir(), "kairo-exports")
@@ -61,6 +62,9 @@ func New(cfg Config) (*Service, error) {
 	}
 	if cfg.QueueCapacity <= 0 {
 		cfg.QueueCapacity = 100
+	}
+	if cfg.WorkerCount <= 0 {
+		cfg.WorkerCount = 2
 	}
 	if cfg.Logger == nil {
 		cfg.Logger = slog.Default()
@@ -80,8 +84,10 @@ func New(cfg Config) (*Service, error) {
 		stopCh:          make(chan struct{}),
 	}
 
-	s.workerWg.Add(1)
-	go s.workerLoop()
+	for i := 0; i < cfg.WorkerCount; i++ {
+		s.workerWg.Add(1)
+		go s.workerLoop()
+	}
 
 	return s, nil
 }
@@ -339,15 +345,17 @@ func (s *Service) processJob(jobID string) {
 
 	scratchDir := filepath.Join(s.scratchBaseDir, jobID)
 	_ = os.MkdirAll(scratchDir, 0700)
-	defer os.RemoveAll(scratchDir)
 
 	s.log.Info("starting export render", "jobID", jobID, "revision", job.Revision)
 
+	var progressMu sync.Mutex
 	lastProgressUpdate := time.Now()
 	onProgress := func(percent float64) {
 		if percent > 100 {
 			percent = 100
 		}
+		progressMu.Lock()
+		defer progressMu.Unlock()
 		if time.Since(lastProgressUpdate) > 500*time.Millisecond || percent >= 100 {
 			job.Progress = percent
 			_ = s.repo.SaveJob(job)
@@ -390,6 +398,9 @@ func (s *Service) processJob(jobID string) {
 		s.markFailed(job, fmt.Sprintf("publish to storage: %v", err))
 		return
 	}
+
+	// Clean up scratch space only after successful publish so retries can reuse completed segments.
+	_ = os.RemoveAll(scratchDir)
 
 	ended := time.Now().UTC()
 	job.Status = domainExport.JobStatusCompleted

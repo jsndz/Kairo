@@ -19,34 +19,34 @@ export function ExportProgress({ job }: Props) {
       <div
         className={`relative flex items-center justify-center w-16 h-16 rounded-full border ${
           isClient
-            ? 'bg-emerald-500/15 border-emerald-500/30'
-            : 'bg-purple-500/15 border-purple-500/30'
+            ? 'bg-accent-breeze/15 border-accent-breeze/30'
+            : 'bg-accent-twilight/15 border-accent-twilight/30'
         }`}
       >
         {isQueued ? (
-          <Clock size={32} className="text-purple-400 animate-pulse" />
+          <Clock size={32} className="text-accent-twilight animate-pulse" />
         ) : isClient && job.accelerationMode === 'hardware' ? (
-          <Zap size={32} className="text-emerald-400 animate-pulse" />
+          <Zap size={32} className="text-accent-breeze animate-pulse" />
         ) : isClient && job.accelerationMode === 'software' ? (
-          <Cpu size={32} className="text-amber-400 animate-pulse" />
+          <Cpu size={32} className="text-accent-sunset-soft animate-pulse" />
         ) : (
           <Loader2
             size={32}
-            className={`${isClient ? 'text-emerald-400' : 'text-purple-400'} animate-spin`}
+            className={`${isClient ? 'text-accent-breeze' : 'text-accent-twilight'} animate-spin`}
           />
         )}
       </div>
 
       {/* Status Information */}
       <div className="flex flex-col gap-1.5 max-w-sm">
-        <h3 className="text-base font-semibold text-neutral-100">
+        <h3 className="text-base font-semibold text-foreground">
           {isQueued
             ? 'Waiting in Server Queue…'
             : isClient
               ? job.stageMessage || 'Rendering Video in Browser…'
               : 'Rendering Video…'}
         </h3>
-        <p className="text-xs text-neutral-400 leading-relaxed">
+        <p className="text-xs text-body leading-relaxed">
           {isQueued
             ? 'Your job is registered and will begin processing sequentially on the server.'
             : isClient
@@ -59,25 +59,25 @@ export function ExportProgress({ job }: Props) {
 
       {/* Progress Bar */}
       <div className="w-full max-w-md flex flex-col gap-2">
-        <div className="w-full h-2 bg-neutral-800 rounded-full overflow-hidden border border-neutral-700">
+        <div className="w-full h-2 bg-canvas-soft rounded-full overflow-hidden border border-canvas-mid">
           <div
             className={`h-full transition-all duration-300 ease-out ${
               isClient
-                ? 'bg-linear-to-r from-emerald-500 to-teal-400'
-                : 'bg-linear-to-r from-purple-500 to-indigo-400'
+                ? 'bg-accent-breeze'
+                : 'bg-accent-twilight'
             }`}
             style={{ width: `${isQueued ? 5 : Math.max(5, progressPercent)}%` }}
           />
         </div>
-        <div className="flex justify-between text-xs text-neutral-500 font-mono">
+        <div className="flex justify-between text-xs text-body-mid font-mono">
           <span>{isQueued ? 'Queued' : isClient ? 'Local Processing' : 'Cloud Rendering'}</span>
           <span>{isQueued ? '0%' : `${progressPercent}%`}</span>
         </div>
       </div>
 
       {/* Info Tip */}
-      <div className="flex items-center gap-2 p-3 bg-neutral-950 border border-neutral-800 rounded-lg text-xs text-neutral-400 max-w-md text-left">
-        <Info size={16} className="text-sky-400 shrink-0" />
+      <div className="flex items-center gap-2 p-3 bg-canvas border border-hairline rounded-sm text-xs text-body max-w-md text-left">
+        <Info size={16} className="text-accent-breeze shrink-0" />
         <span>
           {isClient
             ? 'Rendering directly inside this browser tab. Keep this tab active to allow high-speed hardware processing.'
@@ -91,7 +91,7 @@ export function ExportProgress({ job }: Props) {
           variant="outline"
           size="sm"
           onClick={() => void cancelExport()}
-          className="border-neutral-800 text-neutral-400 hover:text-rose-400 hover:border-rose-500/40 hover:bg-rose-500/10 text-xs"
+          className="border-hairline text-body hover:text-destructive hover:border-destructive/40 hover:bg-destructive/10 text-xs"
         >
           <X size={14} className="mr-1.5" /> Cancel Export
         </Button>

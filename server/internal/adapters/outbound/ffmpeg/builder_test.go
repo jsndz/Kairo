@@ -82,7 +82,7 @@ func TestBuildFFmpegArgs(t *testing.T) {
 	}
 }
 
-func TestStage1ReconstructState(t *testing.T) {
+func TestBuildRenderPlan(t *testing.T) {
 	manifest := export.Manifest{
 		Timeline: timeline.Timeline{
 			Tracks: []timeline.Track{
@@ -100,7 +100,7 @@ func TestStage1ReconstructState(t *testing.T) {
 		Settings: export.DefaultSettings(),
 	}
 
-	st := ffmpeg.Stage1ReconstructState(manifest, nil, nil)
+	st := ffmpeg.BuildRenderPlan(manifest, nil, nil)
 	if st.TotalFrames != 60 {
 		t.Fatalf("expected total frames 60, got %d", st.TotalFrames)
 	}
@@ -151,5 +151,109 @@ func TestBuildFFmpegArgs_VideoWithoutAudio(t *testing.T) {
 	// Must still generate pure silence track for output audio
 	if !strings.Contains(fullCmd, "aevalsrc=0") {
 		t.Fatalf("expected aevalsrc silence generator, got: %s", fullCmd)
+	}
+}
+
+func TestPartitionTimeline(t *testing.T) {
+	segs := ffmpeg.PartitionTimeline(350, 150)
+	if len(segs) != 3 {
+		t.Fatalf("expected 3 segments, got %d", len(segs))
+	}
+	if segs[0].StartFrame != 0 || segs[0].EndFrame != 150 {
+		t.Fatalf("unexpected seg 0: %+v", segs[0])
+	}
+	if segs[1].StartFrame != 150 || segs[1].EndFrame != 300 {
+		t.Fatalf("unexpected seg 1: %+v", segs[1])
+	}
+	if segs[2].StartFrame != 300 || segs[2].EndFrame != 350 {
+		t.Fatalf("unexpected seg 2: %+v", segs[2])
+	}
+}
+
+func TestBuildSegmentVideoArgs_PartialOverlapAndGap(t *testing.T) {
+	manifest := export.Manifest{
+		Timeline: timeline.Timeline{
+			Tracks: []timeline.Track{{ID: "v1", Kind: "video"}},
+			Clips: []timeline.Clip{
+				// Clip starts at frame 15, offset 10, length 60 (frames 15..75)
+				{ID: "c1", TrackID: "v1", MediaID: "a1", At: 15, Offset: 10, Length: 60},
+			},
+		},
+		Assets: map[string]asset.Asset{
+			"a1": {ID: "a1", Source: asset.Source{Kind: "video"}},
+		},
+		Settings: export.DefaultSettings(),
+	}
+
+	cfg := ffmpeg.PipelineConfig{
+		Manifest:       manifest,
+		SourcePaths:    map[string]string{"a1": "/tmp/a1.mp4"},
+		SourceHasVideo: map[string]bool{"a1": true},
+		Threads:        2,
+	}
+	st1 := ffmpeg.BuildRenderPlan(manifest, nil, cfg.SourceHasVideo)
+
+	// Segment 1: frames 30..60 (fully inside c1, so sourceStart = (10 + (30-15))/30 = 25/30 = 0.8333s)
+	args, err := ffmpeg.BuildSegmentVideoArgs(cfg, st1, ffmpeg.Segment{Index: 1, StartFrame: 30, EndFrame: 60}, "/tmp/seg_0001.mp4")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	cmd := strings.Join(args, " ")
+	if !strings.Contains(cmd, "-ss 0.8333 -t 1.0000 -i /tmp/a1.mp4") {
+		t.Fatalf("expected input-side fast seek -ss/-t before -i in segment 1, got: %s", cmd)
+	}
+	if !strings.Contains(cmd, "-threads 2") {
+		t.Fatalf("expected -threads 2 cap, got: %s", cmd)
+	}
+	if !strings.Contains(cmd, "-an") {
+		t.Fatalf("expected video-only -an flag, got: %s", cmd)
+	}
+
+	// Segment 3: frames 90..120 (pure gap, no overlapping clips)
+	gapArgs, err := ffmpeg.BuildSegmentVideoArgs(cfg, st1, ffmpeg.Segment{Index: 3, StartFrame: 90, EndFrame: 120}, "/tmp/seg_0003.mp4")
+	if err != nil {
+		t.Fatalf("unexpected error for gap segment: %v", err)
+	}
+	gapCmd := strings.Join(gapArgs, " ")
+	if strings.Contains(gapCmd, "-i /tmp/a1.mp4") {
+		t.Fatalf("gap segment should not open unused video asset, got: %s", gapCmd)
+	}
+	if !strings.Contains(gapCmd, "color=c=#050607") {
+		t.Fatalf("gap segment should render solid canvas, got: %s", gapCmd)
+	}
+}
+
+func TestBuildAudioAndConcatMuxArgs(t *testing.T) {
+	manifest := export.Manifest{
+		Timeline: timeline.Timeline{
+			Tracks: []timeline.Track{{ID: "a1", Kind: "audio"}},
+			Clips:  []timeline.Clip{{ID: "c1", TrackID: "a1", MediaID: "m1", At: 0, Length: 60, Volume: 0.7}},
+		},
+		Assets:   map[string]asset.Asset{"m1": {ID: "m1", Source: asset.Source{Kind: "audio"}}},
+		Settings: export.DefaultSettings(),
+	}
+	cfg := ffmpeg.PipelineConfig{
+		Manifest:       manifest,
+		SourcePaths:    map[string]string{"m1": "/tmp/m1.mp3"},
+		SourceHasAudio: map[string]bool{"m1": true},
+	}
+	st1 := ffmpeg.BuildRenderPlan(manifest, cfg.SourceHasAudio, nil)
+
+	audioArgs, err := ffmpeg.BuildAudioArgs(cfg, st1, "/tmp/audio.mp4")
+	if err != nil {
+		t.Fatalf("BuildAudioArgs failed: %v", err)
+	}
+	audioCmd := strings.Join(audioArgs, " ")
+	if !strings.Contains(audioCmd, "-vn") || !strings.Contains(audioCmd, "-c:a aac") {
+		t.Fatalf("expected audio-only aac args, got: %s", audioCmd)
+	}
+	if strings.Contains(audioCmd, "normalize=0,volume=") {
+		t.Fatalf("amix with normalize=0 must not amplify by input count (causes clipping), got: %s", audioCmd)
+	}
+
+	muxArgs := ffmpeg.BuildConcatMuxArgs("/tmp/concat.txt", "/tmp/audio.mp4", "/tmp/final.mp4")
+	muxCmd := strings.Join(muxArgs, " ")
+	if !strings.Contains(muxCmd, "-f concat") || !strings.Contains(muxCmd, "-c:v copy -c:a copy") || !strings.Contains(muxCmd, "+faststart") {
+		t.Fatalf("expected concat+copy+faststart mux args, got: %s", muxCmd)
 	}
 }

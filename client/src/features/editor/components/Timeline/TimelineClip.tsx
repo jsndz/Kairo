@@ -74,7 +74,7 @@ export const TimelineClip = memo(function TimelineClip({
           ? `translateX(${calculateDragTransformX(clip.at, scale, transform.x)}px)`
           : undefined,
         backgroundImage: source?.poster
-          ? `linear-gradient(180deg,#171327db,#251c3f69),url("${source.poster}")`
+          ? `linear-gradient(180deg, color-mix(in srgb, var(--canvas) 84%, transparent), color-mix(in srgb, var(--clip-video) 46%, transparent)), url("${source.poster}")`
           : undefined,
       }}
     >

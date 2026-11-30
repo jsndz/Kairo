@@ -1,15 +1,32 @@
 import react, { reactCompilerPreset } from '@vitejs/plugin-react'
 import babel from '@rolldown/plugin-babel'
-import { defineConfig } from 'vite'
+import { defineConfig, type ProxyOptions } from 'vite'
 import tailwindcss from '@tailwindcss/vite'
 import path from "path";
 
 // https://vite.dev/config/
 const target = process.env.KAIRO_API_TARGET ?? 'http://127.0.0.1:8080'
-const proxy = {
+const proxy: Record<string, ProxyOptions> = {
   '/api': {
     target,
     ws: true,
+    configure: (proxyServer) => {
+      proxyServer.on('error', (err) => {
+        const code = (err as NodeJS.ErrnoException).code
+        if (code === 'EPIPE' || code === 'ECONNRESET') {
+          return
+        }
+        console.error('[vite proxy error]', err)
+      })
+      proxyServer.on('proxyReqWs', (_proxyReq, _req, socket) => {
+        socket.on('error', (err) => {
+          const code = (err as NodeJS.ErrnoException).code
+          if (code !== 'EPIPE' && code !== 'ECONNRESET') {
+            console.error('[vite ws proxy error]', err)
+          }
+        })
+      })
+    },
   },
 }
 

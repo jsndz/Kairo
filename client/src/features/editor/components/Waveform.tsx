@@ -14,11 +14,12 @@ export const Waveform = memo(function Waveform({
 }) {
   const container = useRef<HTMLDivElement>(null)
   useEffect(() => {
-    if (!container.current) return
+    const element = container.current
+    if (!element) return
     const waveform = WaveSurfer.create({
-      container: container.current,
+      container: element,
       height: 30,
-      waveColor: '#78d4ca',
+      waveColor: getComputedStyle(element).getPropertyValue('--accent-breeze').trim(),
       cursorWidth: 0,
       interact: false,
       barWidth: 2,

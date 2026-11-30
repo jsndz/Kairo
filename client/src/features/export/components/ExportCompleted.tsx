@@ -17,16 +17,16 @@ export function ExportCompleted({ job }: Props) {
   return (
     <div className="flex flex-col items-center text-center py-4 gap-6">
       {/* Success Badge */}
-      <div className="flex items-center justify-center w-16 h-16 rounded-full bg-emerald-500/15 border border-emerald-500/30 text-emerald-400">
+      <div className="flex items-center justify-center w-16 h-16 rounded-full bg-accent-breeze/15 border border-accent-breeze/30 text-accent-breeze">
         <CheckCircle2 size={36} />
       </div>
 
       {/* Title & Description */}
       <div className="flex flex-col gap-1.5 max-w-sm">
-        <h3 className="text-base font-semibold text-neutral-100">
+        <h3 className="text-base font-semibold text-foreground">
           {isClient ? 'Local Export Complete!' : 'Cloud Export Complete!'}
         </h3>
-        <p className="text-xs text-neutral-400 leading-relaxed">
+        <p className="text-xs text-body leading-relaxed">
           {isClient
             ? 'Your video has been rendered and muxed into MP4 format locally. It is ready for download.'
             : 'Your video has been rendered and verified by the cloud worker. It is ready for download.'}
@@ -38,7 +38,7 @@ export function ExportCompleted({ job }: Props) {
         <a
           href={downloadURL}
           download={downloadFilename}
-          className="w-full inline-flex items-center justify-center gap-2 bg-emerald-600 hover:bg-emerald-500 text-white font-medium py-2.5 px-4 rounded-lg shadow-md transition-all text-sm"
+          className="w-full inline-flex items-center justify-center gap-2 bg-primary text-primary-foreground hover:bg-ink-hover font-medium py-2.5 px-4 rounded-sm transition-colors text-sm"
         >
           <Download size={16} /> Download Video ({downloadFilename})
         </a>
@@ -47,7 +47,7 @@ export function ExportCompleted({ job }: Props) {
           variant="ghost"
           size="sm"
           onClick={dismissJob}
-          className="text-neutral-400 hover:text-neutral-100 hover:bg-neutral-800"
+          className="text-body hover:text-foreground hover:bg-canvas-soft"
         >
           <RotateCcw size={14} className="mr-1.5" /> Export Another Video
         </Button>

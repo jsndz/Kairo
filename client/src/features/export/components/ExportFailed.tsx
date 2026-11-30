@@ -15,18 +15,18 @@ export function ExportFailed({ job }: Props) {
   return (
     <div className="flex flex-col items-center text-center py-4 gap-6">
       {/* Alert Icon */}
-      <div className="flex items-center justify-center w-16 h-16 rounded-full bg-rose-500/15 border border-rose-500/30 text-rose-400">
+      <div className="flex items-center justify-center w-16 h-16 rounded-full bg-destructive/15 border border-destructive/30 text-destructive">
         <AlertTriangle size={36} />
       </div>
 
       {/* Title & Reason */}
       <div className="flex flex-col gap-1.5 max-w-sm">
-        <h3 className="text-base font-semibold text-neutral-100">Export Failed</h3>
-        <p className="text-xs text-neutral-400 leading-relaxed">
+        <h3 className="text-base font-semibold text-foreground">Export Failed</h3>
+        <p className="text-xs text-body leading-relaxed">
           The render was interrupted or could not be completed.
         </p>
         {job.error && (
-          <div className="mt-2 p-2.5 bg-neutral-950 border border-neutral-800 rounded-lg text-xs font-mono text-rose-300 text-left overflow-x-auto max-h-24">
+          <div className="mt-2 p-2.5 bg-canvas border border-hairline rounded-sm text-xs font-mono text-destructive text-left overflow-x-auto max-h-24">
             {job.error}
           </div>
         )}
@@ -37,7 +37,7 @@ export function ExportFailed({ job }: Props) {
         <Button
           onClick={() => void retryExport()}
           disabled={isSubmitting}
-          className="w-full bg-purple-600 hover:bg-purple-500 text-white font-medium py-2 rounded-lg transition-all text-sm"
+          className="w-full font-medium"
         >
           <RefreshCw size={15} className={`mr-1.5 ${isSubmitting ? 'animate-spin' : ''}`} />
           {isSubmitting ? 'Retrying…' : 'Retry Export'}
@@ -47,7 +47,7 @@ export function ExportFailed({ job }: Props) {
           variant="outline"
           size="sm"
           onClick={dismissJob}
-          className="border-neutral-700 text-neutral-300 hover:bg-neutral-800"
+          className="border-canvas-mid text-body hover:bg-canvas-soft"
         >
           <Settings2 size={14} className="mr-1.5" /> Adjust Export Settings
         </Button>

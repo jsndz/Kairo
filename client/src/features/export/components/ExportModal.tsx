@@ -1,4 +1,7 @@
-import { Film, X } from 'lucide-react'
+import type { PropsWithChildren } from 'react'
+import { Film } from 'lucide-react'
+import { Dialog } from 'radix-ui'
+import { WorkspaceDialog } from '@/components/ui/workspace-dialog'
 import { useExportStore } from '../state/useExportStore.ts'
 import { ExportSettingsForm } from './ExportSettingsForm.tsx'
 import { ExportProgress } from './ExportProgress.tsx'
@@ -16,6 +19,18 @@ type Props = {
   media?: Media[]
 }
 
+export function ExportDialogProvider({ children }: PropsWithChildren) {
+  const open = useExportStore(state => state.isOpen)
+  const openModal = useExportStore(state => state.openModal)
+  const closeModal = useExportStore(state => state.closeModal)
+
+  return (
+    <Dialog.Root open={open} onOpenChange={nextOpen => nextOpen ? openModal() : closeModal()}>
+      {children}
+    </Dialog.Root>
+  )
+}
+
 export function ExportModal({
   revision,
   clipsCount,
@@ -25,28 +40,10 @@ export function ExportModal({
   tracks,
   media,
 }: Props) {
-  const isOpen = useExportStore(state => state.isOpen)
-  const closeModal = useExportStore(state => state.closeModal)
   const activeJob = useExportStore(state => state.activeJob)
 
-  if (!isOpen) return null
-
   const renderContent = () => {
-    if (!activeJob) {
-      return (
-        <ExportSettingsForm
-          revision={revision}
-          clipsCount={clipsCount}
-          hasIncompleteAssets={hasIncompleteAssets}
-          projectId={projectId}
-          clips={clips}
-          tracks={tracks}
-          media={media}
-        />
-      )
-    }
-
-    switch (activeJob.status) {
+    switch (activeJob?.status) {
       case 'queued':
       case 'rendering':
         return <ExportProgress job={activeJob} />
@@ -61,6 +58,7 @@ export function ExportModal({
             revision={revision}
             clipsCount={clipsCount}
             hasIncompleteAssets={hasIncompleteAssets}
+            projectId={projectId}
             clips={clips}
             tracks={tracks}
             media={media}
@@ -70,33 +68,12 @@ export function ExportModal({
   }
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-xs p-4 animate-in fade-in duration-200"
-      role="dialog"
-      aria-modal="true"
+    <WorkspaceDialog
+      title="Export Video"
+      description="Configure a video export, or check the status of the current export."
+      icon={<Film size={18} />}
     >
-      <div className="relative w-full max-w-lg bg-neutral-900 border border-neutral-800 rounded-xl shadow-2xl overflow-hidden flex flex-col">
-        {/* Header */}
-        <div className="flex items-center justify-between px-6 py-4 border-b border-neutral-800 bg-neutral-900/50">
-          <div className="flex items-center gap-2.5">
-            <div className="flex items-center justify-center w-8 h-8 rounded-lg bg-purple-500/10 border border-purple-500/20 text-purple-400">
-              <Film size={18} />
-            </div>
-            <h2 className="text-sm font-semibold text-neutral-100">Export Video</h2>
-          </div>
-          <button
-            type="button"
-            onClick={closeModal}
-            className="text-neutral-400 hover:text-neutral-200 p-1 rounded-md hover:bg-neutral-800 transition-colors"
-            aria-label="Close dialog"
-          >
-            <X size={16} />
-          </button>
-        </div>
-
-        {/* Content Body */}
-        <div className="p-6">{renderContent()}</div>
-      </div>
-    </div>
+      {renderContent()}
+    </WorkspaceDialog>
   )
 }

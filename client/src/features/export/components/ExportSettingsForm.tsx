@@ -71,18 +71,18 @@ export function ExportSettingsForm({
     <form onSubmit={handleSubmit} className="flex flex-col gap-5">
       {/* Preflight Warning or Error */}
       {(!preflight.valid || error) && (
-        <div className="flex items-start gap-3 p-3 bg-amber-500/10 border border-amber-500/30 rounded-lg text-amber-300 text-xs">
-          <AlertCircle size={16} className="shrink-0 mt-0.5 text-amber-400" />
+        <div className="flex items-start gap-3 p-3 bg-accent-sunset-soft/10 border border-accent-sunset-soft/30 rounded-sm text-accent-sunset-soft text-xs">
+          <AlertCircle size={16} className="shrink-0 mt-0.5 text-accent-sunset-soft" />
           <span>{error || preflight.warning}</span>
         </div>
       )}
 
       {/* Filename Input */}
       <div className="flex flex-col gap-1.5">
-        <label htmlFor="export-filename" className="text-xs font-medium text-neutral-300">
+        <label htmlFor="export-filename" className="text-xs font-medium text-body">
           File Name
         </label>
-        <div className="flex items-center bg-neutral-950 border border-neutral-800 rounded-lg px-3 py-1.5 focus-within:border-purple-500 focus-within:ring-1 focus-within:ring-purple-500">
+        <div className="flex items-center bg-canvas border border-canvas-mid rounded-sm px-3 py-1.5 focus-within:border-ring focus-within:ring-1 focus-within:ring-ring">
           <input
             id="export-filename"
             type="text"
@@ -90,36 +90,36 @@ export function ExportSettingsForm({
             onChange={e => setFilenameInput(e.target.value)}
             onBlur={handleFilenameBlur}
             placeholder="export.mp4"
-            className="w-full bg-transparent text-sm text-neutral-100 placeholder-neutral-600 focus:outline-hidden"
+            className="w-full bg-transparent text-sm text-foreground placeholder-body-mid focus:outline-hidden"
           />
         </div>
       </div>
 
       {/* Export Method Selection */}
       <div className="flex flex-col gap-1.5">
-        <label className="text-xs font-medium text-neutral-300">Export Method</label>
+        <label className="text-xs font-medium text-body">Export Method</label>
         <div className="grid grid-cols-2 gap-2">
           {/* Server Rendering */}
           <button
             type="button"
             onClick={() => updateSettings({ method: 'server' })}
-            className={`flex items-center justify-between p-3 rounded-lg border text-xs text-left transition-all ${
+            className={`flex items-center justify-between p-3 rounded-sm border text-xs text-left transition-all ${
               settings.method === 'server'
-                ? 'border-purple-500/80 bg-purple-500/15 text-purple-100 shadow-sm'
-                : 'border-neutral-800 bg-neutral-950/60 text-neutral-400 hover:border-neutral-700 hover:text-neutral-200'
+                ? 'border-accent-twilight/80 bg-accent-twilight/15 text-accent-twilight'
+                : 'border-hairline bg-canvas/60 text-body hover:border-canvas-mid hover:text-foreground'
             }`}
           >
             <div className="flex items-center gap-2.5">
               <Sparkles
                 size={16}
-                className={settings.method === 'server' ? 'text-purple-400' : 'text-neutral-400'}
+                className={settings.method === 'server' ? 'text-accent-twilight' : 'text-body'}
               />
               <div>
                 <div className="font-semibold">Server Cloud</div>
-                <div className="text-[10px] text-neutral-400">FFmpeg background worker</div>
+                <div className="text-[10px] text-body">FFmpeg background worker</div>
               </div>
             </div>
-            {settings.method === 'server' && <Check size={14} className="text-purple-400 shrink-0" />}
+            {settings.method === 'server' && <Check size={14} className="text-accent-twilight shrink-0" />}
           </button>
 
           {/* Local In-Browser Rendering */}
@@ -127,21 +127,21 @@ export function ExportSettingsForm({
             type="button"
             disabled={isLocalUnsupported}
             onClick={() => updateSettings({ method: 'local' })}
-            className={`flex items-center justify-between p-3 rounded-lg border text-xs text-left transition-all ${
+            className={`flex items-center justify-between p-3 rounded-sm border text-xs text-left transition-all ${
               isLocalUnsupported
-                ? 'border-neutral-800/50 bg-neutral-950/30 text-neutral-600 cursor-not-allowed opacity-60'
+                ? 'border-hairline/50 bg-canvas/30 text-body-mid cursor-not-allowed opacity-60'
                 : settings.method === 'local'
-                  ? 'border-emerald-500/80 bg-emerald-500/15 text-emerald-100 shadow-sm'
-                  : 'border-neutral-800 bg-neutral-950/60 text-neutral-400 hover:border-neutral-700 hover:text-neutral-200'
+                  ? 'border-accent-breeze/80 bg-accent-breeze/15 text-accent-breeze'
+                  : 'border-hairline bg-canvas/60 text-body hover:border-canvas-mid hover:text-foreground'
             }`}
           >
             <div className="flex items-center gap-2.5 min-w-0">
               {accelerationMode === 'hardware' ? (
-                <Zap size={16} className="text-emerald-400 shrink-0" />
+                <Zap size={16} className="text-accent-breeze shrink-0" />
               ) : accelerationMode === 'software' ? (
-                <Cpu size={16} className="text-amber-400 shrink-0" />
+                <Cpu size={16} className="text-accent-sunset-soft shrink-0" />
               ) : (
-                <HelpCircle size={16} className="text-neutral-500 shrink-0" />
+                <HelpCircle size={16} className="text-body-mid shrink-0" />
               )}
               <div className="min-w-0">
                 <div className="font-semibold flex items-center gap-1.5 truncate">
@@ -149,19 +149,19 @@ export function ExportSettingsForm({
                 </div>
                 <div className="text-[10px] truncate">
                   {accelerationMode === 'hardware' ? (
-                    <span className="text-emerald-400 font-mono">GPU Hardware</span>
+                    <span className="text-accent-breeze font-mono">GPU Hardware</span>
                   ) : accelerationMode === 'software' ? (
-                    <span className="text-amber-400 font-mono">CPU Software</span>
+                    <span className="text-accent-sunset-soft font-mono">CPU Software</span>
                   ) : accelerationMode === 'checking' ? (
-                    <span className="text-neutral-400">Probing GPU…</span>
+                    <span className="text-body">Probing GPU…</span>
                   ) : (
-                    <span className="text-rose-400">Unsupported</span>
+                    <span className="text-destructive">Unsupported</span>
                   )}
                 </div>
               </div>
             </div>
             {settings.method === 'local' && (
-              <Check size={14} className="text-emerald-400 shrink-0" />
+              <Check size={14} className="text-accent-breeze shrink-0" />
             )}
           </button>
         </div>
@@ -169,7 +169,7 @@ export function ExportSettingsForm({
 
       {/* Resolution Selector */}
       <div className="flex flex-col gap-1.5">
-        <label className="text-xs font-medium text-neutral-300">Resolution</label>
+        <label className="text-xs font-medium text-body">Resolution</label>
         <div className="grid grid-cols-3 gap-2">
           {(
             [
@@ -182,14 +182,14 @@ export function ExportSettingsForm({
               type="button"
               key={res.id}
               onClick={() => updateSettings({ resolution: res.id as Resolution })}
-              className={`flex flex-col items-center justify-center p-2.5 rounded-lg border text-xs transition-all ${
+              className={`flex flex-col items-center justify-center p-2.5 rounded-sm border text-xs transition-all ${
                 settings.resolution === res.id
-                  ? 'border-purple-500 bg-purple-500/10 text-neutral-100 font-medium shadow-xs'
-                  : 'border-neutral-800 bg-neutral-950 text-neutral-400 hover:border-neutral-700 hover:text-neutral-200'
+                  ? 'border-accent-twilight bg-accent-twilight/10 text-foreground font-medium'
+                  : 'border-hairline bg-canvas text-body hover:border-canvas-mid hover:text-foreground'
               }`}
             >
               <span>{res.label}</span>
-              <span className="text-[10px] text-neutral-500 font-mono mt-0.5">{res.desc}</span>
+              <span className="text-[10px] text-body-mid font-mono mt-0.5">{res.desc}</span>
             </button>
           ))}
         </div>
@@ -199,17 +199,17 @@ export function ExportSettingsForm({
       <div className="grid grid-cols-2 gap-4">
         {/* Frame Rate */}
         <div className="flex flex-col gap-1.5">
-          <label className="text-xs font-medium text-neutral-300">Frame Rate</label>
-          <div className="flex gap-1.5 bg-neutral-950 p-1 rounded-lg border border-neutral-800">
+          <label className="text-xs font-medium text-body">Frame Rate</label>
+          <div className="flex gap-1.5 bg-canvas p-1 rounded-sm border border-hairline">
             {([24, 30, 60] as const).map(fps => (
               <button
                 type="button"
                 key={fps}
                 onClick={() => updateSettings({ frameRate: fps as FrameRate })}
-                className={`flex-1 py-1 text-xs rounded-md transition-colors ${
+                className={`flex-1 py-1 text-xs rounded-sm transition-colors ${
                   settings.frameRate === fps
-                    ? 'bg-neutral-800 text-neutral-100 font-semibold'
-                    : 'text-neutral-400 hover:text-neutral-200'
+                    ? 'bg-canvas-soft text-foreground font-semibold'
+                    : 'text-body hover:text-foreground'
                 }`}
               >
                 {fps} fps
@@ -220,8 +220,8 @@ export function ExportSettingsForm({
 
         {/* Quality */}
         <div className="flex flex-col gap-1.5">
-          <label className="text-xs font-medium text-neutral-300">Quality</label>
-          <div className="flex gap-1.5 bg-neutral-950 p-1 rounded-lg border border-neutral-800">
+          <label className="text-xs font-medium text-body">Quality</label>
+          <div className="flex gap-1.5 bg-canvas p-1 rounded-sm border border-hairline">
             {(
               [
                 { id: 'standard', label: 'Standard' },
@@ -232,10 +232,10 @@ export function ExportSettingsForm({
                 type="button"
                 key={q.id}
                 onClick={() => updateSettings({ quality: q.id as Quality })}
-                className={`flex-1 py-1 text-xs rounded-md transition-colors ${
+                className={`flex-1 py-1 text-xs rounded-sm transition-colors ${
                   settings.quality === q.id
-                    ? 'bg-neutral-800 text-neutral-100 font-semibold'
-                    : 'text-neutral-400 hover:text-neutral-200'
+                    ? 'bg-canvas-soft text-foreground font-semibold'
+                    : 'text-body hover:text-foreground'
                 }`}
               >
                 {q.label}
@@ -250,11 +250,7 @@ export function ExportSettingsForm({
         <Button
           type="submit"
           disabled={!preflight.valid || isSubmitting}
-          className={`w-full font-medium py-2 rounded-lg transition-all ${
-            settings.method === 'local'
-              ? 'bg-emerald-600 hover:bg-emerald-500 text-white'
-              : 'bg-purple-600 hover:bg-purple-500 text-white'
-          }`}
+          className="w-full font-medium"
         >
           {isSubmitting ? (
             'Preparing Export…'

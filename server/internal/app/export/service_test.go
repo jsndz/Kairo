@@ -3,6 +3,7 @@ package export_test
 import (
 	"context"
 	"errors"
+	"sync"
 	"testing"
 	"time"
 
@@ -75,6 +76,7 @@ func (m *mockProber) Probe(_ context.Context, _ string) (ports.ProbeResult, erro
 }
 
 type mockStore struct {
+	mu       sync.Mutex
 	uploaded map[string]string
 }
 
@@ -91,6 +93,8 @@ func (m *mockStore) ReadURL(context.Context, string) (string, error) {
 }
 func (m *mockStore) Download(context.Context, string, string) error { return nil }
 func (m *mockStore) Upload(_ context.Context, key, path, _ string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	if m.uploaded == nil {
 		m.uploaded = make(map[string]string)
 	}
@@ -274,4 +278,35 @@ func TestExportService_CancelAndRetry(t *testing.T) {
 		t.Fatalf("expected queued status with attempt 2, got status %s attempts %d",
 			retriedJob.Status, retriedJob.Attempts)
 	}
+}
+
+func TestExportService_ParallelJobs(t *testing.T) {
+	renderer := &mockRenderer{renderDelay: 150 * time.Millisecond}
+	svc, _, repo := setupTestService(t, renderer)
+	defer svc.Stop()
+
+	start := time.Now()
+	job1, err := svc.Submit(context.Background(), ports.SubmitRequest{RequestID: "p1", Revision: 10})
+	if err != nil {
+		t.Fatalf("submit 1 failed: %v", err)
+	}
+	job2, err := svc.Submit(context.Background(), ports.SubmitRequest{RequestID: "p2", Revision: 10})
+	if err != nil {
+		t.Fatalf("submit 2 failed: %v", err)
+	}
+
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		j1, _ := repo.GetJob(job1.ID)
+		j2, _ := repo.GetJob(job2.ID)
+		if j1.Status == domainExport.JobStatusCompleted && j2.Status == domainExport.JobStatusCompleted {
+			elapsed := time.Since(start)
+			if elapsed >= 280*time.Millisecond {
+				t.Fatalf("expected parallel execution (<280ms for two 150ms jobs), took %v", elapsed)
+			}
+			return
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	t.Fatal("timed out waiting for parallel jobs to complete")
 }
