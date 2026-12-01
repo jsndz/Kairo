@@ -1,11 +1,9 @@
 package benchmarks
 
 import (
-	"bufio"
 	"context"
 	"encoding/json"
 	"fmt"
-	"os"
 	"path/filepath"
 	"sync/atomic"
 	"testing"
@@ -13,7 +11,6 @@ import (
 
 	"server/internal/adapters/outbound/ffmpeg"
 	exportstorage "server/internal/adapters/outbound/storage/export"
-	"server/benchmarks/legacy"
 	"server/internal/adapters/outbound/storage/sqlite"
 	"server/internal/app/collaboration"
 	appexport "server/internal/app/export"
@@ -48,35 +45,6 @@ func (o *mockObjects) ReadURL(context.Context, string) (string, error) {
 }
 func (o *mockObjects) Download(context.Context, string, string) error { return nil }
 func (o *mockObjects) Upload(context.Context, string, string, string) error   { return nil }
-
-// BenchmarkStorage_AppendSequential measures raw append throughput and I/O latency
-// when appending operations sequentially to operations.jsonl with fsync.
-func BenchmarkStorage_AppendSequential(b *testing.B) {
-	dir := b.TempDir()
-	logPath := filepath.Join(dir, "operations.jsonl")
-	if err := os.WriteFile(logPath, nil, 0600); err != nil {
-		b.Fatalf("failed to create log file: %v", err)
-	}
-	repo := &legacy.JSONL{Path: logPath}
-	payload := json.RawMessage(`{"name":"benchmark-title"}`)
-
-	b.ReportAllocs()
-	b.ResetTimer()
-
-	for i := 0; i < b.N; i++ {
-		rec := record.Record{
-			ID:        fmt.Sprintf("op-append-%d", i),
-			ProjectID: "bench-proj-1",
-			Sequence:  uint64(i + 1),
-			Timestamp: time.Now().UTC(),
-			Type:      "rename",
-			Payload:   payload,
-		}
-		if err := repo.Append(rec); err != nil {
-			b.Fatalf("append failed at %d: %v", i, err)
-		}
-	}
-}
 
 // BenchmarkStorage_CommitAuthor measures the full ProjectService.CommitAuthor lifecycle
 // including validation, payload canonicalization, revision checking, state reduction,
@@ -113,75 +81,6 @@ func BenchmarkStorage_CommitAuthor(b *testing.B) {
 		if _, err := svc.CommitAuthor(edit, authorID, engine); err != nil {
 			b.Fatalf("commit author failed at %d: %v", i, err)
 		}
-	}
-}
-
-// BenchmarkStorage_ReplayHydration measures cold-start hydration time when reading
-// an existing project log from disk and rebuilding state across different log depths.
-func BenchmarkStorage_ReplayHydration(b *testing.B) {
-	depths := []int{100, 500, 1000, 5000}
-
-	for _, depth := range depths {
-		b.Run(fmt.Sprintf("%d_ops", depth), func(b *testing.B) {
-			dir := b.TempDir()
-			metaPath := filepath.Join(dir, "metadata.json")
-			logPath := filepath.Join(dir, "operations.jsonl")
-
-			cat := &legacy.JSONCatalog{Path: metaPath}
-			logRepo := &legacy.JSONL{Path: logPath}
-			mockObj := &mockObjects{data: make(map[string]asset.ObjectInfo)}
-
-			// Save metadata
-			meta := record.Metadata{
-				ID:     "hydration-proj",
-				Assets: make(map[string]asset.Asset),
-			}
-			if err := cat.Save(meta); err != nil {
-				b.Fatalf("failed to save metadata: %v", err)
-			}
-
-			// Pre-populate operations.jsonl with `depth` operations
-			f, err := os.OpenFile(logPath, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0600)
-			if err != nil {
-				b.Fatalf("failed to create operations log: %v", err)
-			}
-			buf := bufio.NewWriter(f)
-			for j := 1; j <= depth; j++ {
-				rec := record.Record{
-					ID:        fmt.Sprintf("hydrate-op-%d", j),
-					ProjectID: "hydration-proj",
-					Sequence:  uint64(j),
-					Timestamp: time.Now().UTC(),
-					Type:      "rename",
-					Payload:   []byte(fmt.Sprintf(`{"name":"Title %d"}`, j)),
-				}
-				data, err := json.Marshal(rec)
-				if err != nil {
-					b.Fatalf("marshal failed: %v", err)
-				}
-				if _, err := buf.Write(append(data, '\n')); err != nil {
-					b.Fatalf("write failed: %v", err)
-				}
-			}
-			if err := buf.Flush(); err != nil {
-				b.Fatalf("flush failed: %v", err)
-			}
-			if err := f.Sync(); err != nil {
-				b.Fatalf("sync failed: %v", err)
-			}
-			f.Close()
-
-			b.ReportAllocs()
-			b.ResetTimer()
-
-			for i := 0; i < b.N; i++ {
-				svc, err := project.Open(cat, logRepo, nil, mockObj, 1024*1024)
-				if err != nil {
-					b.Fatalf("open project failed: %v", err)
-				}
-				_ = svc
-			}
-		})
 	}
 }
 

@@ -180,6 +180,27 @@ func (s *Service) Content(ctx context.Context, id string) (string, error) {
 	return s.objects.ReadURL(ctx, a.ObjectKey)
 }
 
+// DeleteAsset removes an asset from the project's catalog.
+func (s *Service) DeleteAsset(id string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.blocked {
+		return domErrors.ErrUnavailable
+	}
+	if _, ok := s.meta.Assets[id]; !ok {
+		return domErrors.ErrNotFound
+	}
+	next := s.meta
+	next.Assets = maps.Clone(s.meta.Assets)
+	delete(next.Assets, id)
+	if err := s.catalog.Save(next); err != nil {
+		s.blocked = true
+		return fmt.Errorf("%w: save metadata: %v", domErrors.ErrUnavailable, err)
+	}
+	s.meta = next
+	return nil
+}
+
 // recoverFinal verifies if an earlier attempt promoted the object before metadata was persisted.
 func (s *Service) recoverFinal(ctx context.Context, a asset.Asset) (asset.Asset, error) {
 	info, err := s.objects.Stat(ctx, a.ObjectKey)

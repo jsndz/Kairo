@@ -10,6 +10,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"syscall"
 	"time"
 
@@ -41,12 +42,18 @@ func run(logger *slog.Logger) error {
 		return fmt.Errorf("invalid MINIO_TLS: %w", err)
 	}
 
+	minioUser := env("MINIO_ROOT_USER", "kairo-dev")
+	minioPass := env("MINIO_ROOT_PASSWORD", "kairo-dev-secret")
+	if env("KAIRO_ENV", "development") == "production" && (minioUser == "kairo-dev" || minioPass == "kairo-dev-secret") {
+		return fmt.Errorf("refusing to start in production with default MinIO credentials")
+	}
+
 	endpoint := env("MINIO_ENDPOINT", "127.0.0.1:9000")
 	store, err := minio.New(
 		endpoint,
 		env("MINIO_PUBLIC_ENDPOINT", endpoint),
-		env("MINIO_ROOT_USER", "kairo-dev"),
-		env("MINIO_ROOT_PASSWORD", "kairo-dev-secret"),
+		minioUser,
+		minioPass,
 		env("MINIO_BUCKET", "kairo-media"),
 		tls,
 	)
@@ -85,7 +92,19 @@ func run(logger *slog.Logger) error {
 		return err
 	}
 
+	var allowedOrigins []string
+	if rawOrigins := env("KAIRO_WEB_ORIGINS", ""); rawOrigins != "" {
+		for _, o := range strings.Split(rawOrigins, ",") {
+			if trimmed := strings.TrimSpace(o); trimmed != "" {
+				allowedOrigins = append(allowedOrigins, trimmed)
+			}
+		}
+	}
+
 	hub := ws.NewHub(projMgr)
+	if len(allowedOrigins) > 0 {
+		hub.SetAllowedOrigins(allowedOrigins)
+	}
 
 	// Idle project eviction loop (evicts inactive projects from RAM every 2 minutes)
 	go func() {
@@ -105,6 +124,11 @@ func run(logger *slog.Logger) error {
 	ffprobeProber := ffmpeg.NewProber(env("FFPROBE_PATH", "ffprobe"))
 	ffmpegRunner := ffmpeg.NewRunner(env("FFMPEG_PATH", "ffmpeg"), ffprobeProber, store)
 
+	exportWorkers, err := strconv.Atoi(env("KAIRO_EXPORT_WORKERS", "2"))
+	if err != nil || exportWorkers < 1 || exportWorkers > 16 {
+		return fmt.Errorf("invalid KAIRO_EXPORT_WORKERS: must be between 1 and 16")
+	}
+
 	exportSvc, err := appexport.New(appexport.Config{
 		ProjectResolver: projMgr,
 		Repo:            exportRepo,
@@ -112,6 +136,7 @@ func run(logger *slog.Logger) error {
 		Prober:          ffprobeProber,
 		ObjectStore:     store,
 		ScratchBaseDir:  filepath.Join(exportDir, "scratch"),
+		WorkerCount:     exportWorkers,
 		Logger:          logger,
 	})
 	if err != nil {
@@ -123,9 +148,20 @@ func run(logger *slog.Logger) error {
 		logger.Warn("export crash recovery failed", "error", err)
 	}
 
+	handler := httpadapter.NewWithOptions(projMgr, exportSvc, hub, logger, httpadapter.Options{
+		AllowedOrigins: allowedOrigins,
+		StaticDir:      env("KAIRO_STATIC_DIR", ""),
+		HealthCheck: func(ctx context.Context) error {
+			if _, err := projMgr.List(ctx); err != nil {
+				return err
+			}
+			return store.Ensure(ctx)
+		},
+	})
+
 	server := &http.Server{
 		Addr:              env("KAIRO_ADDR", "127.0.0.1:8080"),
-		Handler:           httpadapter.New(projMgr, exportSvc, hub, logger),
+		Handler:           handler,
 		ReadTimeout:       30 * time.Second,
 		ReadHeaderTimeout: 5 * time.Second,
 		WriteTimeout:      35 * time.Second,

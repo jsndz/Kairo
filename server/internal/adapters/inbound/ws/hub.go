@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"strings"
 	"sync"
 
 	"github.com/gorilla/websocket"
@@ -15,25 +16,67 @@ import (
 
 // Hub is the global manager for all active collaboration rooms.
 type Hub struct {
-	Rooms    map[string]*Room
-	mu       sync.RWMutex
-	manager  ports.ProjectManager
-	upgrader websocket.Upgrader
+	Rooms          map[string]*Room
+	mu             sync.RWMutex
+	manager        ports.ProjectManager
+	upgrader       websocket.Upgrader
+	allowedOrigins map[string]struct{}
+	allowAllOrigin bool
 }
 
 // NewHub constructs a new Hub powered by a dynamic ProjectManager.
 func NewHub(manager ports.ProjectManager) *Hub {
-	return &Hub{
+	h := &Hub{
 		Rooms:   make(map[string]*Room),
 		manager: manager,
-		upgrader: websocket.Upgrader{
-			ReadBufferSize:  4096,
-			WriteBufferSize: 4096,
-			CheckOrigin: func(r *http.Request) bool {
-				return true
-			},
-		},
 	}
+	h.upgrader = websocket.Upgrader{
+		ReadBufferSize:  4096,
+		WriteBufferSize: 4096,
+		CheckOrigin:     h.checkOrigin,
+	}
+	return h
+}
+
+// SetAllowedOrigins restricts browser WebSocket upgrades to the configured origins.
+func (h *Hub) SetAllowedOrigins(origins []string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	m := make(map[string]struct{}, len(origins))
+	allowAll := false
+	for _, o := range origins {
+		trimmed := strings.TrimSpace(o)
+		if trimmed == "" {
+			continue
+		}
+		if trimmed == "*" {
+			allowAll = true
+			continue
+		}
+		m[trimmed] = struct{}{}
+	}
+	h.allowedOrigins = m
+	h.allowAllOrigin = allowAll
+}
+
+func (h *Hub) checkOrigin(r *http.Request) bool {
+	h.mu.RLock()
+	allowAll := h.allowAllOrigin
+	allowed := h.allowedOrigins
+	h.mu.RUnlock()
+
+	if len(allowed) == 0 && !allowAll {
+		return true
+	}
+	if allowAll {
+		return true
+	}
+	origin := r.Header.Get("Origin")
+	if origin == "" {
+		return true
+	}
+	_, ok := allowed[origin]
+	return ok
 }
 
 // ServeWs upgrades incoming HTTP requests to WebSocket connections and joins the project room.

@@ -10,7 +10,7 @@ test('route parsing distinguishes the home page from the lobby', () => {
   assert.deepEqual(parseRoute('#/unknown'), { view: 'lobby' })
 })
 
-test('route parsing handles room and project hashes with parameters', () => {
+test('route parsing handles room hashes with parameters', () => {
   assert.deepEqual(parseRoute('#/room/room_123'), {
     view: 'editor',
     roomId: 'room_123',
@@ -18,10 +18,6 @@ test('route parsing handles room and project hashes with parameters', () => {
   assert.deepEqual(parseRoute('#/room/room_abc?peer=client_1'), {
     view: 'editor',
     roomId: 'room_abc',
-  })
-  assert.deepEqual(parseRoute('#/project/proj_123'), {
-    view: 'editor',
-    roomId: 'proj_123',
   })
 })
 

@@ -68,3 +68,15 @@ export const contentURL = (id: string, projectId?: string) => {
   const pid = projectId || activeProjectId
   return `/api/projects/${encodeURIComponent(pid)}/assets/${id}/content`
 }
+
+export async function deleteAsset(id: string, projectId?: string): Promise<void> {
+  const pid = projectId || activeProjectId
+  const response = await fetch(`/api/projects/${encodeURIComponent(pid)}/assets/${encodeURIComponent(id)}`, {
+    method: 'DELETE',
+    signal: AbortSignal.timeout(30000),
+  })
+  if (!response.ok) {
+    const failure = await response.json().catch(() => null)
+    throw new ApiError(response.status, failure?.error ?? 'Could not delete asset.')
+  }
+}

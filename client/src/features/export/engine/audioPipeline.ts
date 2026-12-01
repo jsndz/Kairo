@@ -1,5 +1,4 @@
-import type { Clip, Media } from '../../editor/state/model.ts'
-import type { FrameRate } from '../domain/types.ts'
+import { FPS, type Clip, type Media, type Track } from '../../editor/state/model.ts'
 
 export type AudioEncodeSink = {
   addAudioChunk: (chunk: EncodedAudioChunk, meta?: EncodedAudioChunkMetadata) => void
@@ -61,17 +60,17 @@ export async function detectSupportedAudioCodec(): Promise<SupportedAudioCodec |
  */
 export async function renderAndEncodeAudio({
   clips,
+  tracks,
   mediaMap,
-  totalFrames,
-  fps,
+  totalProjectFrames,
   audioCodec,
   sink,
   signal,
 }: {
   clips: Clip[]
+  tracks: Track[]
   mediaMap: Map<string, Media>
-  totalFrames: number
-  fps: FrameRate
+  totalProjectFrames: number
   audioCodec: SupportedAudioCodec
   sink: AudioEncodeSink
   signal?: AbortSignal
@@ -80,10 +79,13 @@ export async function renderAndEncodeAudio({
     return false
   }
 
-  // Find clips that produce audio (audio clips and video clips)
+  const trackMap = new Map(tracks.map(t => [t.id, t]))
+
+  // Find clips that produce audio (audio clips and video clips) on unmuted tracks
   const audioClips = clips.filter(c => {
     const asset = mediaMap.get(c.mediaId)
-    return asset && (asset.kind === 'audio' || asset.kind === 'video') && c.volume > 0
+    const track = trackMap.get(c.trackId)
+    return asset && !track?.muted && (asset.kind === 'audio' || asset.kind === 'video') && c.volume > 0
   })
 
   if (audioClips.length === 0) {
@@ -91,7 +93,7 @@ export async function renderAndEncodeAudio({
   }
 
   const sampleRate = 48000
-  const durationSec = Math.max(0.1, totalFrames / fps)
+  const durationSec = Math.max(0.1, totalProjectFrames / FPS)
   const totalSamples = Math.ceil(durationSec * sampleRate)
 
   // 1. Synthesize timeline audio mix via OfflineAudioContext
@@ -110,18 +112,32 @@ export async function renderAndEncodeAudio({
 
       const sourceNode = offlineCtx.createBufferSource()
       sourceNode.buffer = audioBuffer
+      const speed = clip.speed && clip.speed > 0 ? clip.speed : 1
+      sourceNode.playbackRate.value = speed
+
+      const startWhen = clip.at / FPS
+      const offsetSeconds = clip.offset / FPS
+      const clipDurationSeconds = clip.length / FPS
 
       const gainNode = offlineCtx.createGain()
-      gainNode.gain.value = clip.volume
+      const targetVol = Math.max(0, Math.min(1, clip.volume))
+      const fadeInSec = Math.min(clipDurationSeconds / 2, (clip.fadeIn ?? 0) / FPS)
+      const fadeOutSec = Math.min(clipDurationSeconds / 2, (clip.fadeOut ?? 0) / FPS)
+      if (fadeInSec > 0) {
+        gainNode.gain.setValueAtTime(0, startWhen)
+        gainNode.gain.linearRampToValueAtTime(targetVol, startWhen + fadeInSec)
+      } else {
+        gainNode.gain.setValueAtTime(targetVol, startWhen)
+      }
+      if (fadeOutSec > 0) {
+        gainNode.gain.setValueAtTime(targetVol, startWhen + clipDurationSeconds - fadeOutSec)
+        gainNode.gain.linearRampToValueAtTime(0, startWhen + clipDurationSeconds)
+      }
 
       sourceNode.connect(gainNode)
       gainNode.connect(offlineCtx.destination)
 
-      const startWhen = clip.at / fps
-      const offsetSeconds = clip.offset / fps
-      const clipDurationSeconds = clip.length / fps
-
-      sourceNode.start(startWhen, offsetSeconds, clipDurationSeconds)
+      sourceNode.start(startWhen, offsetSeconds, clipDurationSeconds * speed)
       attachedTracks++
     } catch (err) {
       console.warn(`Could not decode audio from source ${asset.name}:`, err)

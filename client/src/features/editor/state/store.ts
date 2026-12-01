@@ -1,6 +1,7 @@
 import { create } from 'zustand'
 import {
   commitEdit,
+  deleteAsset as deleteAssetApi,
   getActiveProjectId,
   getProject,
   projectSocket,
@@ -58,6 +59,7 @@ type Editor = ProjectState &
     importSRT: (srtText: string) => void
     putAsset: (asset: Asset) => void
     removeAsset: (assetId: string) => void
+    deleteAsset: (assetId: string) => Promise<void>
     setConnected: (connected: boolean) => void
     setNotice: (notice: string | null) => void
     setPeerPresence: (presence: PeerPresence | null) => void
@@ -511,6 +513,15 @@ export const useEditor = create<Editor>((set, get) => {
         delete assets[assetId]
         return { project: { ...project, assets } }
       }),
+    deleteAsset: async assetId => {
+      const { project, dispatch, removeAsset } = get()
+      const referencingClips = project.clips.filter(c => c.mediaId === assetId)
+      for (const clip of referencingClips) {
+        await dispatch({ type: 'delete', clipId: clip.id })
+      }
+      await deleteAssetApi(assetId)
+      removeAsset(assetId)
+    },
     add: media => {
       const { project, dispatch } = get()
       const track = project.tracks.find(item => item.kind === trackKind(media.kind) && !item.locked)

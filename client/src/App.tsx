@@ -55,7 +55,11 @@ function EditorView({ roomId }: { roomId: string }) {
 
   const { available, markFailed } = useAvailableMedia(project.assets, files)
   const hasIncompleteAssets = project.clips.some(
-    c => project.assets[c.mediaId]?.status !== 'completed'
+    c =>
+      c.kind !== 'text' &&
+      c.kind !== 'subtitle' &&
+      Boolean(c.mediaId) &&
+      project.assets[c.mediaId]?.status !== 'completed',
   )
 
   useEffect(() => {

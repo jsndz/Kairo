@@ -7,16 +7,10 @@ import (
 )
 
 type createExportRequest struct {
-	ProjectID  string                  `json:"projectId,omitempty"`
-	RequestID  string                  `json:"requestId"`
-	Revision   uint64                  `json:"revision"`
-	Settings   *domainExport.Settings  `json:"settings,omitempty"`
-	Format     domainExport.Format     `json:"format,omitempty"`
-	Filename   string                  `json:"filename,omitempty"`
-	Resolution domainExport.Resolution `json:"resolution,omitempty"`
-	FrameRate  domainExport.FrameRate  `json:"frameRate,omitempty"`
-	Quality    domainExport.Quality    `json:"quality,omitempty"`
-	Method     domainExport.Method     `json:"method,omitempty"`
+	ProjectID string                 `json:"projectId,omitempty"`
+	RequestID string                 `json:"requestId"`
+	Revision  uint64                 `json:"revision"`
+	Settings  *domainExport.Settings `json:"settings,omitempty"`
 }
 
 func (a *API) handleGetExport(w nethttp.ResponseWriter, r *nethttp.Request) {

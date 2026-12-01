@@ -48,6 +48,18 @@ function applyAsset(work: () => Promise<Asset>) {
   })
 }
 
+export function removeLocalMedia(id: string) {
+  useLocalMedia.setState(state => {
+    const entry = state.files[id]
+    if (entry?.src) URL.revokeObjectURL(entry.src)
+    const files = { ...state.files }
+    delete files[id]
+    const uploads = { ...state.uploads }
+    delete uploads[id]
+    return { files, uploads }
+  })
+}
+
 const active = new Set<string>()
 let restored: Promise<void> | undefined
 

@@ -193,6 +193,26 @@ func (a *API) handleAssetContentByProject(w nethttp.ResponseWriter, r *nethttp.R
 	nethttp.Redirect(w, r, url, nethttp.StatusTemporaryRedirect)
 }
 
+func (a *API) handleDeleteAssetByProject(w nethttp.ResponseWriter, r *nethttp.Request) {
+	projID := r.PathValue("projectId")
+	assetID := r.PathValue("id")
+
+	svc, err := a.resolveService(r, projID)
+	if err != nil {
+		a.reply(w, r, 0, nil, domErrors.ErrNotFound)
+		return
+	}
+
+	if err := svc.DeleteAsset(assetID); err != nil {
+		a.reply(w, r, 0, nil, err)
+		return
+	}
+	if a.broadcaster != nil {
+		a.broadcaster.BroadcastProjectAssetDeleted(projID, assetID)
+	}
+	a.reply(w, r, nethttp.StatusOK, map[string]string{"status": "deleted", "id": assetID}, nil)
+}
+
 func (a *API) handleCreateExportByProject(w nethttp.ResponseWriter, r *nethttp.Request) {
 	projID := r.PathValue("projectId")
 	var body createExportRequest
@@ -209,25 +229,6 @@ func (a *API) handleCreateExportByProject(w nethttp.ResponseWriter, r *nethttp.R
 		settings = *body.Settings
 		if settings.Method == "" {
 			settings.Method = domainExport.MethodServer
-		}
-	} else {
-		if body.Format != "" {
-			settings.Format = body.Format
-		}
-		if body.Filename != "" {
-			settings.Filename = body.Filename
-		}
-		if body.Resolution != "" {
-			settings.Resolution = body.Resolution
-		}
-		if body.FrameRate != 0 {
-			settings.FrameRate = body.FrameRate
-		}
-		if body.Quality != "" {
-			settings.Quality = body.Quality
-		}
-		if body.Method != "" {
-			settings.Method = body.Method
 		}
 	}
 

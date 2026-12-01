@@ -13,6 +13,7 @@ type AssetManager interface {
 	Complete(ctx context.Context, id, attempt string) (asset.Asset, error)
 	Fail(id, attempt string) (asset.Asset, error)
 	Content(ctx context.Context, id string) (string, error)
+	DeleteAsset(id string) error
 }
 
 

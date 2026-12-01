@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"log/slog"
 	"net/http"
@@ -202,5 +203,47 @@ func TestCreateRoom(t *testing.T) {
 	}
 	if res["roomId"] != "room-generated-999" || res["name"] != "My Edit Room" {
 		t.Fatalf("unexpected room created: %+v", res)
+	}
+}
+
+func TestCloudCORSAndHealthReadiness(t *testing.T) {
+	logger := slog.New(slog.NewJSONHandler(io.Discard, nil))
+	mgr := &mockManagerForRoomHTTP{}
+	handler := httpadapter.NewWithOptions(mgr, nil, nil, logger, httpadapter.Options{
+		AllowedOrigins: []string{"https://studio.example.com"},
+		HealthCheck: func(context.Context) error {
+			return errors.New("storage unreachable")
+		},
+	})
+
+	// Preflight from allowed origin
+	reqOpt := httptest.NewRequest(http.MethodOptions, "/api/rooms", nil)
+	reqOpt.Header.Set("Origin", "https://studio.example.com")
+	recOpt := httptest.NewRecorder()
+	handler.ServeHTTP(recOpt, reqOpt)
+	if recOpt.Code != http.StatusNoContent {
+		t.Fatalf("expected 204 for allowed preflight, got %d", recOpt.Code)
+	}
+	if got := recOpt.Header().Get("Access-Control-Allow-Origin"); got != "https://studio.example.com" {
+		t.Fatalf("expected allow-origin header, got %q", got)
+	}
+
+	// Cross-site POST from allowlisted origin succeeds
+	reqPost := httptest.NewRequest(http.MethodPost, "/api/rooms", bytes.NewReader([]byte(`{"name":"Cloud Room"}`)))
+	reqPost.Header.Set("Content-Type", "application/json")
+	reqPost.Header.Set("Origin", "https://studio.example.com")
+	reqPost.Header.Set("Sec-Fetch-Site", "cross-site")
+	recPost := httptest.NewRecorder()
+	handler.ServeHTTP(recPost, reqPost)
+	if recPost.Code != http.StatusCreated {
+		t.Fatalf("expected 201 for allowlisted cross-site POST, got %d", recPost.Code)
+	}
+
+	// Unhealthy readiness check returns 503
+	reqHealth := httptest.NewRequest(http.MethodGet, "/api/health", nil)
+	recHealth := httptest.NewRecorder()
+	handler.ServeHTTP(recHealth, reqHealth)
+	if recHealth.Code != http.StatusServiceUnavailable {
+		t.Fatalf("expected 503 when healthcheck fails, got %d", recHealth.Code)
 	}
 }

@@ -5,6 +5,7 @@ import { FPS, MAX_FRAMES, timecode, trackKind, type Clip, type Media, type Trans
 import type { Edit } from '../../state/operations.ts'
 import { useEditor } from '../../state/store.ts'
 import { importMedia } from '../../media/mediaManager.ts'
+import { ColorPickerField } from './ColorPickerField.tsx'
 import { NumberField } from './NumberField.tsx'
 
 function buildClipStyle(
@@ -150,20 +151,17 @@ export const Inspector = memo(function Inspector({ media }: { media: Media[] }) 
                   )
                 }
               />
-              <label className="number-field">
-                <span>Color</span>
-                <input
-                  type="color"
-                  value={clip.text?.color ?? '#ffffff'}
-                  onChange={e =>
-                    void dispatch(
-                      buildClipStyle(clip, {
-                        text: { text: clip.text?.text ?? '', ...clip.text, color: e.target.value },
-                      }),
-                    )
-                  }
-                />
-              </label>
+              <ColorPickerField
+                label="Color"
+                value={clip.text?.color ?? '#ffffff'}
+                onChange={color =>
+                  void dispatch(
+                    buildClipStyle(clip, {
+                      text: { text: clip.text?.text ?? '', ...clip.text, color },
+                    }),
+                  )
+                }
+              />
               <label className="number-field">
                 <span>Align</span>
                 <select

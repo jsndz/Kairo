@@ -11,10 +11,5 @@ export function parseRoute(hash: string): Route {
     const roomId = route.slice('room/'.length).split('?')[0].trim()
     if (roomId) return { view: 'editor', roomId }
   }
-  // Also support project/ prefix for link backwards compatibility
-  if (route.startsWith('project/')) {
-    const roomId = route.slice('project/'.length).split('?')[0].trim()
-    if (roomId) return { view: 'editor', roomId }
-  }
   return { view: 'lobby' }
 }

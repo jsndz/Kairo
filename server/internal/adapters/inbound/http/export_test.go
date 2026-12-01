@@ -66,14 +66,17 @@ func TestExportHTTPRoutes(t *testing.T) {
 
 	t.Run("POST /api/projects/{projectId}/exports valid request", func(t *testing.T) {
 		payload := map[string]any{
-			"projectId":  "proj-1",
-			"requestId":  "req-1",
-			"revision":   5,
-			"filename":   "final.mp4",
-			"resolution": "1080p",
-			"frameRate":  30,
-			"quality":    "standard",
-			"method":     "server",
+			"projectId": "proj-1",
+			"requestId": "req-1",
+			"revision":  5,
+			"settings": map[string]any{
+				"format":     "mp4",
+				"filename":   "final.mp4",
+				"resolution": "1080p",
+				"frameRate":  30,
+				"quality":    "standard",
+				"method":     "server",
+			},
 		}
 		data, _ := json.Marshal(payload)
 		req := httptest.NewRequest(http.MethodPost, "/api/projects/proj-1/exports", bytes.NewReader(data))

@@ -12,6 +12,31 @@ services:
     volumes:
       - kairo-media:/data
 
+  kairo:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    depends_on:
+      - minio
+    environment:
+      KAIRO_ENV: ${KAIRO_ENV:-development}
+      KAIRO_ADDR: ":8080"
+      KAIRO_DATA_DIR: /data
+      KAIRO_STATIC_DIR: /app/public
+      KAIRO_EXPORT_WORKERS: ${KAIRO_EXPORT_WORKERS:-1}
+      KAIRO_WEB_ORIGINS: ${KAIRO_WEB_ORIGINS:-http://localhost:8080,http://127.0.0.1:8080}
+      MINIO_ENDPOINT: minio:9000
+      MINIO_PUBLIC_ENDPOINT: ${MINIO_PUBLIC_ENDPOINT:-127.0.0.1:9000}
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:-kairo-dev}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-kairo-dev-secret}
+      MINIO_BUCKET: ${MINIO_BUCKET:-kairo-media}
+      MINIO_TLS: ${MINIO_TLS:-false}
+    ports:
+      - "8080:8080"
+    volumes:
+      - kairo-data:/data
+    profiles: ["app"]
+
   benchmarks:
     build:
       context: .
@@ -31,3 +56,4 @@ services:
     profiles: ["bench"]
 volumes:
   kairo-media:
+  kairo-data:
