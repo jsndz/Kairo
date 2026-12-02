@@ -1,5 +1,6 @@
 import { useState, useEffect } from 'react'
-import { Aperture, Plus, LogIn, Clock, Trash2, ArrowUpRight } from 'lucide-react'
+import { Plus, LogIn, Clock, Trash2, ArrowUpRight } from 'lucide-react'
+import { KairoLogo } from '@/components/KairoLogo'
 import { Button } from '@/components/ui/button'
 import { createRoom } from '../api/client'
 import { getRecentRooms, removeRecentRoom } from '../storage'
@@ -90,7 +91,7 @@ export function Lobby({ onEnterRoom }: LobbyProps) {
       <header className="border-b border-hairline bg-canvas">
         <div className="max-w-6xl mx-auto border-x border-hairline px-5 sm:px-8 h-16 flex items-center justify-between">
           <a className="inline-flex items-center gap-2.5 text-2xl font-bold tracking-tight focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-ring" href={import.meta.env.BASE_URL}>
-            <Aperture size={24} aria-hidden="true" />
+            <KairoLogo size={24} />
             Kairo
           </a>
         </div>

@@ -1,0 +1,17 @@
+{
+  "name": "Kairo — Collaborative Video Editor",
+  "short_name": "Kairo",
+  "description": "Real-time collaborative video editor built for pairs. Edit together on a shared multi-track timeline directly in your browser.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#0a0a0a",
+  "theme_color": "#0a0a0a",
+  "icons": [
+    {
+      "src": "/favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

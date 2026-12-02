@@ -3,6 +3,7 @@ package ffmpeg
 import (
 	"fmt"
 	"sort"
+	"strconv"
 	"strings"
 
 	"server/internal/domain/asset"
@@ -119,8 +120,10 @@ func BuildSegmentVideoArgs(cfg PipelineConfig, plan RenderPlan, seg Segment, out
 			}
 
 			if w.clip.Kind == "text" || w.clip.Kind == "subtitle" {
+				applyIn := w.overlapStart == w.clip.At
+				applyOut := w.overlapEnd == w.clip.At+w.clip.Length
 				filterParts = append(filterParts, buildDrawTextFilter(
-					currentBg, w.clip, localAtSec, localAtSec+overlapDurSec, plan.Width, plan.Height, nextBgLabel,
+					currentBg, w.clip, localAtSec, localAtSec+overlapDurSec, applyIn, applyOut, plan.Width, plan.Height, nextBgLabel,
 				))
 				currentBg = nextBgLabel
 				continue
@@ -128,8 +131,10 @@ func BuildSegmentVideoArgs(cfg PipelineConfig, plan RenderPlan, seg Segment, out
 
 			clipOutLabel := fmt.Sprintf("[vclip_%d]", i)
 			inIdx := inputIdxMap[i]
+			applyIn := w.overlapStart == w.clip.At
+			applyOut := w.overlapEnd == w.clip.At+w.clip.Length
 			filterParts = append(filterParts, buildVideoClipFilter(
-				inIdx, w.clip, true, 0, overlapDurSec, localAtSec, plan.Width, plan.Height, clipOutLabel,
+				inIdx, w.clip, true, 0, overlapDurSec, localAtSec, applyIn, applyOut, plan.Width, plan.Height, clipOutLabel,
 			))
 			filterParts = append(filterParts, buildOverlayFilter(currentBg, clipOutLabel, w.clip, nextBgLabel))
 			currentBg = nextBgLabel
@@ -216,7 +221,7 @@ func buildFilterComplex(plan RenderPlan, assets map[string]asset.Asset, assetIdx
 
 		if clip.Kind == "text" || clip.Kind == "subtitle" {
 			filterParts = append(filterParts, buildDrawTextFilter(
-				currentVideoBg, clip, atSec, atSec+durSec, plan.Width, plan.Height, nextBgLabel,
+				currentVideoBg, clip, atSec, atSec+durSec, true, true, plan.Width, plan.Height, nextBgLabel,
 			))
 			currentVideoBg = nextBgLabel
 			continue
@@ -229,11 +234,11 @@ func buildFilterComplex(plan RenderPlan, assets map[string]asset.Asset, assetIdx
 
 		if a.Kind == "image" {
 			filterParts = append(filterParts, buildVideoClipFilter(
-				idx, clip, true, 0, durSec, atSec, plan.Width, plan.Height, clipOutLabel,
+				idx, clip, true, 0, durSec, atSec, true, true, plan.Width, plan.Height, clipOutLabel,
 			))
 		} else {
 			filterParts = append(filterParts, buildVideoClipFilter(
-				idx, clip, false, offsetSec, durSec, atSec, plan.Width, plan.Height, clipOutLabel,
+				idx, clip, false, offsetSec, durSec, atSec, true, true, plan.Width, plan.Height, clipOutLabel,
 			))
 		}
 
@@ -281,7 +286,7 @@ func buildAudioFilterParts(plan RenderPlan, assetIdx map[string]int) []string {
 	return parts
 }
 
-func buildVideoClipFilter(inputIdx int, clip timeline.Clip, isImage bool, trimStartSec, trimDurSec, localAtSec float64, width, height int, outLabel string) string {
+func buildVideoClipFilter(inputIdx int, clip timeline.Clip, isImage bool, trimStartSec, trimDurSec, localAtSec float64, applyIn, applyOut bool, width, height int, outLabel string) string {
 	scaleFactor := clip.Scale
 	if scaleFactor <= 0 {
 		scaleFactor = 1.0
@@ -330,6 +335,30 @@ func buildVideoClipFilter(inputIdx int, clip timeline.Clip, isImage bool, trimSt
 		chain = append(chain, fmt.Sprintf("pad=%d:%d:(ow-iw)/2:(oh-ih)/2:color=#050607", width, height))
 	} else if clip.Opacity != nil && *clip.Opacity < 1.0 {
 		chain = append(chain, fmt.Sprintf("format=rgba,colorchannelmixer=aa=%.4f", *clip.Opacity))
+	}
+
+	if applyIn && clip.TransitionIn != nil && clip.TransitionIn.DurationFrames > 0 {
+		inDur := float64(clip.TransitionIn.DurationFrames) / 30.0
+		if inDur > trimDurSec {
+			inDur = trimDurSec
+		}
+		if clip.TransitionIn.Type == "fade-black" {
+			chain = append(chain, fmt.Sprintf("fade=t=in:st=0:d=%.4f", inDur))
+		} else {
+			chain = append(chain, fmt.Sprintf("format=rgba,fade=t=in:st=0:d=%.4f:alpha=1", inDur))
+		}
+	}
+	if applyOut && clip.TransitionOut != nil && clip.TransitionOut.DurationFrames > 0 {
+		outDur := float64(clip.TransitionOut.DurationFrames) / 30.0
+		if outDur > trimDurSec {
+			outDur = trimDurSec
+		}
+		outStart := max(0.0, trimDurSec-outDur)
+		if clip.TransitionOut.Type == "fade-black" {
+			chain = append(chain, fmt.Sprintf("fade=t=out:st=%.4f:d=%.4f", outStart, outDur))
+		} else {
+			chain = append(chain, fmt.Sprintf("format=rgba,fade=t=out:st=%.4f:d=%.4f:alpha=1", outStart, outDur))
+		}
 	}
 
 	chain = append(chain, fmt.Sprintf("setpts=(PTS-STARTPTS)/%.4f+%.4f/TB", speed, localAtSec))
@@ -388,17 +417,53 @@ func atempoFilters(speed float64) []string {
 	return filters
 }
 
-func buildDrawTextFilter(bgLabel string, clip timeline.Clip, startSec, endSec float64, width, height int, outLabel string) string {
+func ffmpegColor(c string) string {
+	trimmed := strings.TrimSpace(c)
+	lower := strings.ToLower(trimmed)
+	if strings.HasPrefix(lower, "rgba(") && strings.HasSuffix(lower, ")") {
+		parts := strings.Split(trimmed[5:len(trimmed)-1], ",")
+		if len(parts) == 4 {
+			r, e1 := strconv.Atoi(strings.TrimSpace(parts[0]))
+			g, e2 := strconv.Atoi(strings.TrimSpace(parts[1]))
+			b, e3 := strconv.Atoi(strings.TrimSpace(parts[2]))
+			a, e4 := strconv.ParseFloat(strings.TrimSpace(parts[3]), 64)
+			if e1 == nil && e2 == nil && e3 == nil && e4 == nil {
+				return fmt.Sprintf("#%02x%02x%02x@%.2f", r, g, b, a)
+			}
+		}
+	}
+	if strings.HasPrefix(lower, "rgb(") && strings.HasSuffix(lower, ")") {
+		parts := strings.Split(trimmed[4:len(trimmed)-1], ",")
+		if len(parts) == 3 {
+			r, e1 := strconv.Atoi(strings.TrimSpace(parts[0]))
+			g, e2 := strconv.Atoi(strings.TrimSpace(parts[1]))
+			b, e3 := strconv.Atoi(strings.TrimSpace(parts[2]))
+			if e1 == nil && e2 == nil && e3 == nil {
+				return fmt.Sprintf("#%02x%02x%02x", r, g, b)
+			}
+		}
+	}
+	return trimmed
+}
+
+func buildDrawTextFilter(bgLabel string, clip timeline.Clip, startSec, endSec float64, applyIn, applyOut bool, width, height int, outLabel string) string {
 	text := ""
 	fontSize := 42
 	color := "white"
+	bgBox := ""
+	if clip.Kind == "subtitle" {
+		bgBox = ":box=1:boxcolor=black@0.68:boxborderw=10"
+	}
 	if clip.Text != nil {
 		text = clip.Text.Text
 		if clip.Text.FontSize > 0 {
 			fontSize = clip.Text.FontSize
 		}
 		if clip.Text.Color != "" {
-			color = clip.Text.Color
+			color = ffmpegColor(clip.Text.Color)
+		}
+		if clip.Text.BgColor != "" {
+			bgBox = fmt.Sprintf(":box=1:boxcolor=%s:boxborderw=10", ffmpegColor(clip.Text.BgColor))
 		}
 	}
 	escaped := strings.NewReplacer("\\", "\\\\", ":", "\\:", "'", "\\'").Replace(text)
@@ -407,9 +472,27 @@ func buildDrawTextFilter(bgLabel string, clip timeline.Clip, startSec, endSec fl
 		yExpr = fmt.Sprintf("h-text_h-%d", max(36, height/12))
 	}
 	xExpr := fmt.Sprintf("(w-text_w)/2+%d", clip.X)
+
+	alphaExpr := ""
+	inDur := 0.0
+	outDur := 0.0
+	if applyIn && clip.TransitionIn != nil && clip.TransitionIn.DurationFrames > 0 {
+		inDur = float64(clip.TransitionIn.DurationFrames) / 30.0
+	}
+	if applyOut && clip.TransitionOut != nil && clip.TransitionOut.DurationFrames > 0 {
+		outDur = float64(clip.TransitionOut.DurationFrames) / 30.0
+	}
+	if inDur > 0 && outDur > 0 {
+		alphaExpr = fmt.Sprintf(":alpha='max(0,min(1,if(lt(t,%.4f),(t-%.4f)/%.4f,if(gt(t,%.4f),(%.4f-t)/%.4f,1))))'", startSec+inDur, startSec, inDur, endSec-outDur, endSec, outDur)
+	} else if inDur > 0 {
+		alphaExpr = fmt.Sprintf(":alpha='max(0,min(1,if(lt(t,%.4f),(t-%.4f)/%.4f,1)))'", startSec+inDur, startSec, inDur)
+	} else if outDur > 0 {
+		alphaExpr = fmt.Sprintf(":alpha='max(0,min(1,if(gt(t,%.4f),(%.4f-t)/%.4f,1)))'", endSec-outDur, endSec, outDur)
+	}
+
 	_ = width
 	return fmt.Sprintf(
-		"%sdrawtext=text='%s':fontsize=%d:fontcolor=%s:x=%s:y=%s:box=1:boxcolor=black@0.55:boxborderw=10:enable='between(t,%.4f,%.4f)'%s",
-		bgLabel, escaped, fontSize, color, xExpr, yExpr, startSec, endSec, outLabel,
+		"%sdrawtext=text='%s':fontsize=%d:fontcolor=%s:x=%s:y=%s%s:shadowcolor=black@0.65:shadowx=0:shadowy=2%s:enable='between(t,%.4f,%.4f)'%s",
+		bgLabel, escaped, fontSize, color, xExpr, yExpr, bgBox, alphaExpr, startSec, endSec, outLabel,
 	)
 }

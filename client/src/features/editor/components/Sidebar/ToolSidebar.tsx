@@ -1,7 +1,7 @@
 import { memo } from 'react'
-import { AudioLines, Captions, Film, Sparkles, Type, Wand2 } from 'lucide-react'
+import { AudioLines, Captions, Film, Settings, Sparkles, Type, Wand2 } from 'lucide-react'
 
-export type SidebarTab = 'media' | 'text' | 'audio' | 'transitions' | 'effects' | 'captions'
+export type SidebarTab = 'media' | 'text' | 'audio' | 'transitions' | 'effects' | 'captions' | 'settings'
 
 const ITEMS: Array<{ id: SidebarTab; label: string; icon: typeof Film }> = [
   { id: 'media', label: 'Media', icon: Film },
@@ -41,6 +41,18 @@ export const ToolSidebar = memo(function ToolSidebar({
           </button>
         )
       })}
+      <button
+        type="button"
+        className={`tool-rail-btn ${!collapsed && activeTab === 'settings' ? 'active' : ''}`}
+        style={{ marginTop: 'auto' }}
+        title="Settings"
+        aria-label="Settings"
+        aria-pressed={!collapsed && activeTab === 'settings'}
+        onClick={() => onSelectTab('settings')}
+      >
+        <Settings size={17} />
+        <span>Settings</span>
+      </button>
     </nav>
   )
 })

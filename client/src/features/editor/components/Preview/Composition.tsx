@@ -100,6 +100,8 @@ function ClipSequenceContent({
 
   if (clip.kind === 'text' || clip.kind === 'subtitle') {
     const isSub = clip.kind === 'subtitle'
+    const textOpacity =
+      trans.brightnessMul < 1 ? Math.max(0, Math.min(1, opacity * trans.brightnessMul)) : opacity
     const textStyle: CSSProperties = {
       position: 'absolute',
       left: `${50 + (x / compW) * 100}%`,
@@ -108,11 +110,10 @@ function ClipSequenceContent({
       height: isSub ? 'auto' : '20%',
       transform: `translate(-50%, -50%) scale(${scale}) rotate(${rotation}deg)${trans.extraTransform}`,
       clipPath: trans.clipPath,
-      filter: trans.brightnessMul < 1 ? `brightness(${trans.brightnessMul})` : undefined,
       display: 'flex',
       alignItems: 'center',
       justifyContent: clip.text?.align === 'left' ? 'flex-start' : clip.text?.align === 'right' ? 'flex-end' : 'center',
-      opacity: live ? 0 : opacity,
+      opacity: live ? 0 : textOpacity,
       pointerEvents: 'none',
     }
     return (

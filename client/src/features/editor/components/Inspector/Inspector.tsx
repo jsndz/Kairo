@@ -1,38 +1,13 @@
 import { memo, useRef } from 'react'
 import { Button } from '@/components/ui/button'
 import { AudioLines, Captions, Film, Lock, LockOpen, SlidersHorizontal, Type } from 'lucide-react'
-import { FPS, MAX_FRAMES, timecode, trackKind, type Clip, type Media, type Transition } from '../../state/model.ts'
-import type { Edit } from '../../state/operations.ts'
+import { FPS, MAX_FRAMES, timecode, trackKind, type Media } from '../../state/model.ts'
 import { useEditor } from '../../state/store.ts'
 import { importMedia } from '../../media/mediaManager.ts'
-import { ColorPickerField } from './ColorPickerField.tsx'
 import { NumberField } from './NumberField.tsx'
-
-function buildClipStyle(
-  clip: Clip,
-  patch: Partial<Extract<Edit, { type: 'clip-style' }>>,
-): Extract<Edit, { type: 'clip-style' }> {
-  return {
-    type: 'clip-style',
-    clipId: clip.id,
-    fadeIn: clip.fadeIn ?? 0,
-    fadeOut: clip.fadeOut ?? 0,
-    opacity: clip.opacity,
-    scale: clip.scale ?? 1,
-    x: clip.x ?? 0,
-    y: clip.y ?? 0,
-    speed: clip.speed ?? 1,
-    rotation: clip.rotation ?? 0,
-    crop: clip.crop,
-    fitMode: clip.fitMode,
-    color: clip.color,
-    text: clip.text,
-    keyframes: clip.keyframes,
-    transitionIn: clip.transitionIn,
-    transitionOut: clip.transitionOut,
-    ...patch,
-  }
-}
+import { buildClipStyle } from './inspectorUtils.ts'
+import { InspectorTextSection } from './InspectorTextSection.tsx'
+import { InspectorVisualSections } from './InspectorVisualSections.tsx'
 
 export const Inspector = memo(function Inspector({ media }: { media: Media[] }) {
   const clip = useEditor(state => state.project.clips.find(item => item.id === state.selected))
@@ -98,6 +73,7 @@ export const Inspector = memo(function Inspector({ media }: { media: Media[] }) 
               </small>
             </div>
           </div>
+
           {missing && asset && (
             <div className="inspector-group">
               <p role="status">Media unavailable. Relink the original file to restore playback.</p>
@@ -118,89 +94,7 @@ export const Inspector = memo(function Inspector({ media }: { media: Media[] }) 
             </div>
           )}
 
-          {isVirtual && (
-            <div className="inspector-group" key={clip.id + '-text'}>
-              <h3>{clip.kind === 'subtitle' ? 'Caption' : 'Title Text'}</h3>
-              <label className="number-field">
-                <span>Text</span>
-                <input
-                  type="text"
-                  className="number-input"
-                  value={clip.text?.text ?? ''}
-                  onChange={e =>
-                    void dispatch(
-                      buildClipStyle(clip, {
-                        text: { ...clip.text, text: e.target.value },
-                      }),
-                    )
-                  }
-                />
-              </label>
-              <NumberField
-                label="Font size"
-                value={clip.text?.fontSize ?? (clip.kind === 'subtitle' ? 28 : 48)}
-                min={12}
-                max={160}
-                step={2}
-                unit="px"
-                change={value =>
-                  void dispatch(
-                    buildClipStyle(clip, {
-                      text: { text: clip.text?.text ?? '', ...clip.text, fontSize: Math.round(value) },
-                    }),
-                  )
-                }
-              />
-              <ColorPickerField
-                label="Color"
-                value={clip.text?.color ?? '#ffffff'}
-                onChange={color =>
-                  void dispatch(
-                    buildClipStyle(clip, {
-                      text: { text: clip.text?.text ?? '', ...clip.text, color },
-                    }),
-                  )
-                }
-              />
-              <label className="number-field">
-                <span>Align</span>
-                <select
-                  aria-label="Text align"
-                  className="number-input"
-                  value={clip.text?.align ?? 'center'}
-                  onChange={e =>
-                    void dispatch(
-                      buildClipStyle(clip, {
-                        text: {
-                          text: clip.text?.text ?? '',
-                          ...clip.text,
-                          align: e.target.value as 'left' | 'center' | 'right',
-                        },
-                      }),
-                    )
-                  }
-                >
-                  <option value="left">Left</option>
-                  <option value="center">Center</option>
-                  <option value="right">Right</option>
-                </select>
-              </label>
-              <label className="number-field">
-                <span>Bold</span>
-                <input
-                  type="checkbox"
-                  checked={Boolean(clip.text?.bold)}
-                  onChange={e =>
-                    void dispatch(
-                      buildClipStyle(clip, {
-                        text: { text: clip.text?.text ?? '', ...clip.text, bold: e.target.checked },
-                      }),
-                    )
-                  }
-                />
-              </label>
-            </div>
-          )}
+          {isVirtual && <InspectorTextSection clip={clip} dispatch={dispatch} />}
 
           <div className="inspector-group" key={clip.id}>
             <h3>Timing</h3>
@@ -416,192 +310,7 @@ export const Inspector = memo(function Inspector({ media }: { media: Media[] }) 
             )}
           </div>
 
-          {kind !== 'audio' && !isVirtual && (
-            <>
-              <div className="inspector-group" key={clip.id + '-crop'}>
-                <h3>Crop & Color</h3>
-                <label className="number-field">
-                  <span>Fit mode</span>
-                  <select
-                    aria-label="Fit mode"
-                    className="number-input"
-                    value={clip.fitMode ?? 'contain'}
-                    onChange={e =>
-                      void dispatch(
-                        buildClipStyle(clip, { fitMode: e.target.value as 'contain' | 'cover' | 'fill' }),
-                      )
-                    }
-                  >
-                    <option value="contain">Contain</option>
-                    <option value="cover">Cover</option>
-                    <option value="fill">Fill</option>
-                  </select>
-                </label>
-                <NumberField
-                  label="Crop top"
-                  value={Math.round((clip.crop?.top ?? 0) * 100)}
-                  min={0}
-                  max={45}
-                  unit="%"
-                  change={value =>
-                    void dispatch(buildClipStyle(clip, { crop: { ...clip.crop, top: value / 100 } }))
-                  }
-                />
-                <NumberField
-                  label="Crop bottom"
-                  value={Math.round((clip.crop?.bottom ?? 0) * 100)}
-                  min={0}
-                  max={45}
-                  unit="%"
-                  change={value =>
-                    void dispatch(buildClipStyle(clip, { crop: { ...clip.crop, bottom: value / 100 } }))
-                  }
-                />
-                <label className="number-field">
-                  <span>Color preset</span>
-                  <select
-                    aria-label="Color preset"
-                    className="number-input"
-                    value={clip.color?.preset ?? 'none'}
-                    onChange={e =>
-                      void dispatch(
-                        buildClipStyle(clip, {
-                          color: { ...clip.color, preset: e.target.value as 'none' | 'bw' | 'warm' | 'cool' | 'vintage' },
-                        }),
-                      )
-                    }
-                  >
-                    <option value="none">None</option>
-                    <option value="bw">B&W</option>
-                    <option value="warm">Warm</option>
-                    <option value="cool">Cool</option>
-                    <option value="vintage">Vintage</option>
-                  </select>
-                </label>
-                <NumberField
-                  label="Brightness"
-                  value={Math.round((clip.color?.brightness ?? 0) * 100)}
-                  min={-100}
-                  max={100}
-                  step={5}
-                  unit="%"
-                  slider
-                  onReset={() => void dispatch(buildClipStyle(clip, { color: { ...clip.color, brightness: 0 } }))}
-                  change={value =>
-                    void dispatch(buildClipStyle(clip, { color: { ...clip.color, brightness: value / 100 } }))
-                  }
-                />
-                <NumberField
-                  label="Contrast"
-                  value={Math.round((clip.color?.contrast ?? 1) * 100)}
-                  min={0}
-                  max={200}
-                  step={5}
-                  unit="%"
-                  slider
-                  onReset={() => void dispatch(buildClipStyle(clip, { color: { ...clip.color, contrast: 1 } }))}
-                  change={value =>
-                    void dispatch(buildClipStyle(clip, { color: { ...clip.color, contrast: value / 100 } }))
-                  }
-                />
-              </div>
-
-              <div className="inspector-group" key={clip.id + '-trans'}>
-                <h3>Transitions</h3>
-                <label className="number-field">
-                  <span>In</span>
-                  <select
-                    aria-label="Transition in"
-                    className="number-input"
-                    value={clip.transitionIn?.type ?? 'none'}
-                    onChange={e => {
-                      const t = e.target.value
-                      void dispatch(
-                        buildClipStyle(clip, {
-                          transitionIn:
-                            t === 'none'
-                              ? undefined
-                              : { type: t as Transition['type'], durationFrames: clip.transitionIn?.durationFrames ?? 15 },
-                        }),
-                      )
-                    }}
-                  >
-                    <option value="none">None</option>
-                    <option value="crossfade">Crossfade</option>
-                    <option value="fade-black">Fade Black</option>
-                    <option value="wipe-left">Wipe Left</option>
-                    <option value="wipe-right">Wipe Right</option>
-                    <option value="slide-left">Slide Left</option>
-                  </select>
-                </label>
-                {clip.transitionIn && (
-                  <NumberField
-                    label="In duration"
-                    value={clip.transitionIn.durationFrames / FPS}
-                    min={0.1}
-                    max={clip.length / FPS}
-                    step={0.1}
-                    unit="s"
-                    change={value =>
-                      void dispatch(
-                        buildClipStyle(clip, {
-                          transitionIn: {
-                            ...clip.transitionIn!,
-                            durationFrames: Math.max(1, Math.round(value * FPS)),
-                          },
-                        }),
-                      )
-                    }
-                  />
-                )}
-                <label className="number-field">
-                  <span>Out</span>
-                  <select
-                    aria-label="Transition out"
-                    className="number-input"
-                    value={clip.transitionOut?.type ?? 'none'}
-                    onChange={e => {
-                      const t = e.target.value
-                      void dispatch(
-                        buildClipStyle(clip, {
-                          transitionOut:
-                            t === 'none'
-                              ? undefined
-                              : { type: t as Transition['type'], durationFrames: clip.transitionOut?.durationFrames ?? 15 },
-                        }),
-                      )
-                    }}
-                  >
-                    <option value="none">None</option>
-                    <option value="crossfade">Crossfade</option>
-                    <option value="fade-black">Fade Black</option>
-                    <option value="wipe-left">Wipe Left</option>
-                    <option value="wipe-right">Wipe Right</option>
-                  </select>
-                </label>
-                {clip.transitionOut && (
-                  <NumberField
-                    label="Out duration"
-                    value={clip.transitionOut.durationFrames / FPS}
-                    min={0.1}
-                    max={clip.length / FPS}
-                    step={0.1}
-                    unit="s"
-                    change={value =>
-                      void dispatch(
-                        buildClipStyle(clip, {
-                          transitionOut: {
-                            ...clip.transitionOut!,
-                            durationFrames: Math.max(1, Math.round(value * FPS)),
-                          },
-                        }),
-                      )
-                    }
-                  />
-                )}
-              </div>
-            </>
-          )}
+          {kind !== 'audio' && !isVirtual && <InspectorVisualSections clip={clip} dispatch={dispatch} />}
 
           {canPreserve && (
             <div className="inspector-group" key={clip.id + '-ownership'}>

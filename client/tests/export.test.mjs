@@ -3,6 +3,9 @@ import assert from 'node:assert/strict'
 import { DEFAULT_EXPORT_SETTINGS } from '../src/features/export/domain/types.ts'
 import { exportApi } from '../src/features/export/api/client.ts'
 import { useExportStore } from '../src/features/export/state/useExportStore.ts'
+import { isWebGPUSupported, detectWebGPUAdapter, detectWebGL2Hardware } from '../src/features/export/engine/hardware.ts'
+import { WebGPUCompositor } from '../src/features/export/engine/webgpuCompositor.ts'
+import { WebGL2Compositor } from '../src/features/export/engine/webgl2Compositor.ts'
 
 test('export default settings invariants', () => {
   assert.equal(DEFAULT_EXPORT_SETTINGS.format, 'mp4')
@@ -49,4 +52,12 @@ test('export settings state updates', () => {
 
   // Reset back to defaults
   store.updateSettings(DEFAULT_EXPORT_SETTINGS)
+})
+
+test('WebGPU and WebGL2 compositors fall back gracefully when unavailable', async () => {
+  assert.equal(isWebGPUSupported(), false)
+  assert.equal(await detectWebGPUAdapter(), false)
+  assert.equal(detectWebGL2Hardware(), false)
+  assert.equal(await WebGPUCompositor.create(1280, 720), null)
+  assert.equal(WebGL2Compositor.create(1280, 720), null)
 })

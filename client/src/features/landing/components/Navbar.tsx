@@ -1,4 +1,4 @@
-import { Aperture } from 'lucide-react'
+import { KairoLogo } from '@/components/KairoLogo'
 import { projectsHref, repositoryUrl } from '../config/navigation'
 
 export function Navbar() {
@@ -6,7 +6,7 @@ export function Navbar() {
     <header className="landing-nav">
       <nav className="landing-nav-inner" aria-label="Main navigation">
         <a className="landing-wordmark" href={import.meta.env.BASE_URL}>
-          <Aperture size={24} aria-hidden="true" />
+          <KairoLogo size={24} />
           Kairo
         </a>
         <div className="landing-nav-actions">

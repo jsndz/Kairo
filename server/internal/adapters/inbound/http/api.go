@@ -140,6 +140,8 @@ func (a *API) withMiddleware(next nethttp.Handler) nethttp.Handler {
 	return nethttp.HandlerFunc(func(w nethttp.ResponseWriter, r *nethttp.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.Header().Set("Referrer-Policy", "strict-origin-when-cross-origin")
+		w.Header().Set("X-Frame-Options", "SAMEORIGIN")
 
 		origin := r.Header.Get("Origin")
 		originAllowed := a.isAllowedOrigin(origin)
@@ -186,7 +188,11 @@ func spaHandler(dir string) nethttp.Handler {
 		clean := filepath.Clean(strings.TrimPrefix(r.URL.Path, "/"))
 		target := filepath.Join(dir, clean)
 		if info, err := os.Stat(target); err == nil && !info.IsDir() {
-			w.Header().Del("Cache-Control")
+			if strings.HasPrefix(r.URL.Path, "/assets/") {
+				w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+			} else {
+				w.Header().Del("Cache-Control")
+			}
 			fs.ServeHTTP(w, r)
 			return
 		}

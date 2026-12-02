@@ -32,6 +32,7 @@ export type ExportJob = {
   endedAt?: string
   blobUrl?: string
   accelerationMode?: AccelerationMode
+  compositorBackend?: CompositorBackend
   stageMessage?: string
 }
 
@@ -51,9 +52,15 @@ export const DEFAULT_EXPORT_SETTINGS: ExportSettings = {
   method: 'server',
 }
 
+export type CompositorBackend = 'webgpu' | 'webgl2' | 'canvas2d'
+export type GpuPreference = 'auto' | 'webgpu' | 'webgl2'
+
 export type ClientExportProgress = {
   frame: number
   totalFrames: number
   percent: number
   stage: 'preparing' | 'audio' | 'rendering' | 'muxing' | 'completed'
+  gpuActive?: boolean
+  compositorBackend?: CompositorBackend
+  encoderMode?: 'hardware' | 'software'
 }

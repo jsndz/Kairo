@@ -20,18 +20,20 @@ type MinIO struct {
 }
 
 // New creates one client for internal server calls and one for presigning public URLs.
-func New(endpoint, public, access, secret, bucket string, tls bool) (*MinIO, error) {
-	options := &miniogo.Options{
+func New(endpoint, public, access, secret, bucket string, internalTLS, publicTLS bool) (*MinIO, error) {
+	internalOpts := &miniogo.Options{
 		Creds:        credentials.NewStaticV4(access, secret, ""),
-		Secure:       tls,
+		Secure:       internalTLS,
 		Region:       "us-east-1",
 		BucketLookup: miniogo.BucketLookupPath,
 	}
-	client, err := miniogo.New(endpoint, options)
+	client, err := miniogo.New(endpoint, internalOpts)
 	if err != nil {
 		return nil, err
 	}
-	signer, err := miniogo.New(public, options)
+	publicOpts := *internalOpts
+	publicOpts.Secure = publicTLS
+	signer, err := miniogo.New(public, &publicOpts)
 	if err != nil {
 		return nil, err
 	}

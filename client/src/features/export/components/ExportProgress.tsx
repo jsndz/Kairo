@@ -50,9 +50,17 @@ export function ExportProgress({ job }: Props) {
           {isQueued
             ? 'Your job is registered and will begin processing sequentially on the server.'
             : isClient
-              ? job.accelerationMode === 'hardware'
-                ? 'Compositing timeline frames using GPU hardware acceleration (WebCodecs).'
-                : 'Compositing timeline frames using CPU software fallback (WebCodecs).'
+              ? (() => {
+                  const compLabel =
+                    job.compositorBackend === 'webgpu'
+                      ? 'WebGPU (GPU)'
+                      : job.compositorBackend === 'webgl2'
+                        ? 'WebGL2 (GPU)'
+                        : '2D Canvas (CPU)'
+                  const encLabel =
+                    job.accelerationMode === 'hardware' ? 'Hardware GPU' : 'Software CPU'
+                  return `Compositing with ${compLabel} and encoding H.264 with ${encLabel} (WebCodecs).`
+                })()
               : 'Compositing video tracks, mixing audio, and encoding H.264 / AAC MP4.'}
         </p>
       </div>

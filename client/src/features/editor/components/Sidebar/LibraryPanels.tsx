@@ -333,6 +333,14 @@ export const LibraryDrawer = memo(function LibraryDrawer({
           </div>
         </div>
       )}
+
+      {tab === 'settings' && (
+        <div className="drawer-section">
+          <div style={{ fontSize: 12, color: 'var(--quiet)', lineHeight: 1.5 }}>
+            Local browser exports run on CPU in a background Web Worker using WebCodecs.
+          </div>
+        </div>
+      )}
     </aside>
   )
 })

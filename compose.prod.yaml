@@ -1,0 +1,59 @@
+services:
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    depends_on:
+      - kairo
+      - minio
+    environment:
+      KAIRO_DOMAIN: ${KAIRO_DOMAIN:?Set KAIRO_DOMAIN in .env.production}
+      MINIO_BUCKET: ${MINIO_BUCKET:-kairo-media}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./infra/caddy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+
+  minio:
+    build: ./infra/minio
+    restart: unless-stopped
+    command: server /data --console-address :9001
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:?Set MINIO_ROOT_USER in .env.production}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:?Set MINIO_ROOT_PASSWORD in .env.production}
+      MINIO_API_CORS_ALLOW_ORIGIN: ${KAIRO_WEB_ORIGINS:-https://${KAIRO_DOMAIN}}
+    volumes:
+      - kairo-media:/data
+
+  kairo:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args:
+        VITE_SITE_URL: ${VITE_SITE_URL:-https://${KAIRO_DOMAIN}}
+    restart: unless-stopped
+    depends_on:
+      - minio
+    environment:
+      KAIRO_ENV: production
+      KAIRO_ADDR: ":8080"
+      KAIRO_DATA_DIR: /data
+      KAIRO_STATIC_DIR: /app/public
+      KAIRO_EXPORT_WORKERS: ${KAIRO_EXPORT_WORKERS:-2}
+      KAIRO_WEB_ORIGINS: ${KAIRO_WEB_ORIGINS:-https://${KAIRO_DOMAIN}}
+      MINIO_ENDPOINT: minio:9000
+      MINIO_PUBLIC_ENDPOINT: ${MINIO_PUBLIC_ENDPOINT:-${KAIRO_DOMAIN}}
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD}
+      MINIO_BUCKET: ${MINIO_BUCKET:-kairo-media}
+      MINIO_TLS: ${MINIO_TLS:-true}
+    volumes:
+      - kairo-data:/data
+
+volumes:
+  caddy-data:
+  caddy-config:
+  kairo-media:
+  kairo-data:

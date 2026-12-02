@@ -2,15 +2,32 @@ import { create } from 'zustand'
 import {
   DEFAULT_EXPORT_SETTINGS,
   type AccelerationMode,
+  type CompositorBackend,
   type ExportJob,
   type ExportSettings,
+  type GpuPreference,
 } from '../domain/types.ts'
 import { exportApi } from '../api/client.ts'
-import { detectVideoAcceleration } from '../engine/hardware.ts'
+import { detectVideoAcceleration, detectWebGL2Hardware, detectWebGPUStatus, isLinuxBrowser, type WebGPUStatus } from '../engine/hardware.ts'
 import { runClientExport } from '../engine/clientExporter.ts'
 import type { Clip, Media, Track } from '../../editor/state/model.ts'
 
 const SESSION_KEY = 'kairo_active_export_id'
+const GPU_PREF_KEY = 'kairo.useGpu'
+const GPU_BACKEND_KEY = 'kairo.gpuPreference'
+
+function loadUseGpu(): boolean {
+  return false
+}
+
+function loadGpuPreference(): GpuPreference {
+  try {
+    const raw = typeof localStorage !== 'undefined' ? localStorage.getItem(GPU_BACKEND_KEY) : null
+    return raw === 'webgpu' || raw === 'webgl2' ? raw : 'auto'
+  } catch {
+    return 'auto'
+  }
+}
 
 type PreflightCheck = {
   valid: boolean
@@ -25,6 +42,12 @@ type ExportState = {
   error: string | null
   pollingTimer: number | null
   accelerationMode: AccelerationMode
+  webgpuAvailable: boolean
+  webgl2Available: boolean
+  compositorBackend: CompositorBackend
+  webgpuReason: string | null
+  useGpu: boolean
+  gpuPreference: GpuPreference
   cachedClips: Clip[]
   cachedTracks: Track[]
   cachedMedia: Media[]
@@ -33,6 +56,8 @@ type ExportState = {
   openModal: () => void
   closeModal: () => void
   updateSettings: (partial: Partial<ExportSettings>) => void
+  setUseGpu: (enabled: boolean) => void
+  setGpuPreference: (pref: GpuPreference) => void
   probeHardware: () => Promise<void>
   setTimelineContext: (clips: Clip[], tracks: Track[], media: Media[]) => void
   startExport: (params: {
@@ -107,6 +132,12 @@ export const useExportStore = create<ExportState>((set, get) => {
     error: null,
     pollingTimer: null,
     accelerationMode: 'checking',
+    webgpuAvailable: false,
+    webgl2Available: false,
+    compositorBackend: 'canvas2d',
+    webgpuReason: null,
+    useGpu: loadUseGpu(),
+    gpuPreference: loadGpuPreference(),
     cachedClips: [],
     cachedTracks: [],
     cachedMedia: [],
@@ -122,12 +153,76 @@ export const useExportStore = create<ExportState>((set, get) => {
       set({ cachedClips: clips, cachedTracks: tracks, cachedMedia: media })
     },
 
+    setUseGpu: enabled => {
+      try {
+        if (typeof localStorage !== 'undefined') {
+          localStorage.setItem(GPU_PREF_KEY, String(enabled))
+        }
+      } catch {
+        /* Ignore storage errors. */
+      }
+      set({ useGpu: enabled })
+      void get().probeHardware()
+    },
+
+    setGpuPreference: pref => {
+      try {
+        if (typeof localStorage !== 'undefined') {
+          localStorage.setItem(GPU_BACKEND_KEY, pref)
+        }
+      } catch {
+        /* Ignore storage errors. */
+      }
+      set({ gpuPreference: pref })
+      void get().probeHardware()
+    },
+
     probeHardware: async () => {
       try {
-        const res = await detectVideoAcceleration()
-        set({ accelerationMode: res.mode })
+        const allowGpu = get().useGpu
+        const pref = get().gpuPreference
+        const [res, webgpu] = await Promise.all([
+          detectVideoAcceleration(1920, 1080, 30, allowGpu),
+          allowGpu && pref !== 'webgl2' ? detectWebGPUStatus() : Promise.resolve<WebGPUStatus>({ available: false }),
+        ])
+        const hasWebGL2 = allowGpu && pref !== 'webgpu' ? detectWebGL2Hardware() : false
+        const preferWebGL2First = isLinuxBrowser()
+        const compositorBackend: CompositorBackend = !allowGpu
+          ? 'canvas2d'
+          : pref === 'webgpu'
+            ? webgpu.available
+              ? 'webgpu'
+              : 'canvas2d'
+            : pref === 'webgl2'
+              ? hasWebGL2
+                ? 'webgl2'
+                : 'canvas2d'
+              : preferWebGL2First
+                ? hasWebGL2
+                  ? 'webgl2'
+                  : webgpu.available
+                    ? 'webgpu'
+                    : 'canvas2d'
+                : webgpu.available
+                  ? 'webgpu'
+                  : hasWebGL2
+                    ? 'webgl2'
+                    : 'canvas2d'
+        set({
+          accelerationMode: res.mode,
+          webgpuAvailable: webgpu.available,
+          webgl2Available: hasWebGL2,
+          compositorBackend,
+          webgpuReason: webgpu.reason ?? null,
+        })
       } catch {
-        set({ accelerationMode: 'unsupported' })
+        set({
+          accelerationMode: 'unsupported',
+          webgpuAvailable: false,
+          webgl2Available: false,
+          compositorBackend: 'canvas2d',
+          webgpuReason: null,
+        })
       }
     },
 
@@ -195,6 +290,7 @@ export const useExportStore = create<ExportState>((set, get) => {
           createdAt: new Date().toISOString(),
           startedAt: new Date().toISOString(),
           accelerationMode: get().accelerationMode,
+          compositorBackend: get().compositorBackend,
           stageMessage: 'Starting local browser render…',
         }
 
@@ -206,19 +302,32 @@ export const useExportStore = create<ExportState>((set, get) => {
             clips: finalClips,
             tracks: finalTracks,
             media: finalMedia,
+            useGpu: get().useGpu,
+            gpuPreference: get().gpuPreference,
             signal: clientAbortController.signal,
             onProgress: progress => {
               const currentJob = get().activeJob
               if (!currentJob || currentJob.id !== localJobId) return
+              const backendLabel =
+                progress.compositorBackend === 'webgpu'
+                  ? 'WebGPU'
+                  : progress.compositorBackend === 'webgl2'
+                    ? 'WebGL2 GPU'
+                    : '2D CPU'
+              const backendTag =
+                progress.stage === 'rendering'
+                  ? ` (${backendLabel} · ${progress.encoderMode === 'hardware' ? 'HW Encode' : 'SW Encode'})`
+                  : ''
               set({
                 activeJob: {
                   ...currentJob,
                   progress: progress.percent,
+                  compositorBackend: progress.compositorBackend ?? currentJob.compositorBackend,
                   stageMessage:
                     progress.stage === 'audio'
                       ? 'Mixing timeline audio tracks…'
                       : progress.stage === 'rendering'
-                        ? `Rendering frame ${progress.frame} of ${progress.totalFrames}…`
+                        ? `Rendering frame ${progress.frame} of ${progress.totalFrames}${backendTag}…`
                         : progress.stage === 'muxing'
                           ? 'Finalizing MP4 container…'
                           : 'Preparing…',

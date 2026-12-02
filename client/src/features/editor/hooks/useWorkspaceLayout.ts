@@ -24,16 +24,18 @@ export function clampWorkspaceLayout(
   vh = 900,
   maxContentTimeline?: number,
 ): WorkspaceLayout {
-  const maxSide = Math.max(240, Math.floor(vw * 0.36))
-  const viewportMaxTimeline = Math.max(180, Math.floor(vh * 0.58))
+  const sideRatio = vw < 1100 ? 0.24 : vw < 1360 ? 0.28 : 0.34
+  const minSide = vw < 1100 ? 185 : 220
+  const maxSide = Math.max(minSide, Math.floor(vw * sideRatio))
+  const viewportMaxTimeline = Math.max(165, Math.floor(vh * (vh < 780 ? 0.42 : 0.52)))
   const maxTimeline =
     maxContentTimeline && maxContentTimeline > 0
       ? Math.min(viewportMaxTimeline, maxContentTimeline)
       : viewportMaxTimeline
   const minTimeline = Math.min(140, maxTimeline)
   return {
-    mediaWidth: Math.max(220, Math.min(maxSide, layout.mediaWidth)),
-    inspectorWidth: Math.max(220, Math.min(maxSide, layout.inspectorWidth)),
+    mediaWidth: Math.max(minSide, Math.min(maxSide, layout.mediaWidth)),
+    inspectorWidth: Math.max(minSide, Math.min(maxSide, layout.inspectorWidth)),
     timelineHeight: Math.max(minTimeline, Math.min(maxTimeline, layout.timelineHeight)),
     mediaCollapsed: Boolean(layout.mediaCollapsed),
     inspectorCollapsed: Boolean(layout.inspectorCollapsed),

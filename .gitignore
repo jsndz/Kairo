@@ -11,3 +11,4 @@ server/data/
 todo.md
 currentDecision.md
 go.work.sum
+.env.production

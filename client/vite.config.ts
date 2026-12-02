@@ -1,6 +1,6 @@
 import react, { reactCompilerPreset } from '@vitejs/plugin-react'
 import babel from '@rolldown/plugin-babel'
-import { createLogger, defineConfig, type ProxyOptions } from 'vite'
+import { createLogger, defineConfig, type Plugin, type ProxyOptions } from 'vite'
 import tailwindcss from '@tailwindcss/vite'
 import path from "path";
 
@@ -40,6 +40,29 @@ logger.error = (msg, options) => {
   baseError(msg, options)
 }
 
+function seoOriginPlugin(): Plugin {
+  const siteUrl = (process.env.VITE_SITE_URL ?? '').replace(/\/+$/, '')
+  return {
+    name: 'kairo-seo-origin',
+    transformIndexHtml(html) {
+      if (!siteUrl) return html
+      return html
+        .replace(
+          /<meta\s+property="og:image"\s+content="\/([^"]+)"\s*\/>/,
+          `<meta property="og:image" content="${siteUrl}/$1" />`,
+        )
+        .replace(
+          /<meta\s+name="twitter:image"\s+content="\/([^"]+)"\s*\/>/,
+          `<meta name="twitter:image" content="${siteUrl}/$1" />`,
+        )
+        .replace(
+          '</head>',
+          `    <link rel="canonical" href="${siteUrl}/" />\n  </head>`,
+        )
+    },
+  }
+}
+
 export default defineConfig({
   customLogger: logger,
   server: { proxy, strictPort: true },
@@ -48,6 +71,7 @@ export default defineConfig({
     react(),
     babel({ presets: [reactCompilerPreset()] }),
     tailwindcss(),
+    seoOriginPlugin(),
   ],
   resolve: {
     alias: {

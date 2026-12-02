@@ -5,7 +5,6 @@ import {
   Sparkles,
   Check,
   Cpu,
-  Zap,
   HelpCircle,
 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
@@ -150,26 +149,22 @@ export function ExportSettingsForm({
             }`}
           >
             <div className="flex items-center gap-2.5 min-w-0">
-              {accelerationMode === 'hardware' ? (
-                <Zap size={16} className="text-accent-breeze shrink-0" />
-              ) : accelerationMode === 'software' ? (
-                <Cpu size={16} className="text-accent-sunset-soft shrink-0" />
-              ) : (
+              {isLocalUnsupported ? (
                 <HelpCircle size={16} className="text-body-mid shrink-0" />
+              ) : (
+                <Cpu size={16} className="text-accent-sunset-soft shrink-0" />
               )}
               <div className="min-w-0">
                 <div className="font-semibold flex items-center gap-1.5 truncate">
                   <span>Local Browser</span>
                 </div>
                 <div className="text-[10px] truncate">
-                  {accelerationMode === 'hardware' ? (
-                    <span className="text-accent-breeze font-mono">GPU Hardware</span>
-                  ) : accelerationMode === 'software' ? (
-                    <span className="text-accent-sunset-soft font-mono">CPU Software</span>
-                  ) : accelerationMode === 'checking' ? (
-                    <span className="text-body">Probing GPU…</span>
-                  ) : (
+                  {accelerationMode === 'checking' ? (
+                    <span className="text-body">Checking WebCodecs…</span>
+                  ) : isLocalUnsupported ? (
                     <span className="text-destructive">Unsupported</span>
+                  ) : (
+                    <span className="text-accent-sunset-soft font-mono">CPU Mode</span>
                   )}
                 </div>
               </div>

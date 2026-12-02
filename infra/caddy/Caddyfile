@@ -1,0 +1,15 @@
+{$KAIRO_DOMAIN} {
+	encode zstd gzip
+
+	@minio path /{$MINIO_BUCKET:kairo-media} /{$MINIO_BUCKET:kairo-media}/*
+	handle @minio {
+		request_body {
+			max_size 2GB
+		}
+		reverse_proxy minio:9000
+	}
+
+	handle {
+		reverse_proxy kairo:8080
+	}
+}

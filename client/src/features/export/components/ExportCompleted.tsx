@@ -40,7 +40,7 @@ export function ExportCompleted({ job }: Props) {
           download={downloadFilename}
           className="w-full inline-flex items-center justify-center gap-2 bg-primary text-primary-foreground hover:bg-ink-hover font-medium py-2.5 px-4 rounded-sm transition-colors text-sm"
         >
-          <Download size={16} /> Download Video ({downloadFilename})
+          <Download size={16} /> Download Video
         </a>
 
         <Button

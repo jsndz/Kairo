@@ -1,7 +1,8 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState, type CSSProperties } from 'react'
 import type { PlayerRef } from '@remotion/player'
-import { Aperture, ArrowLeft, Check, Download, FolderPlus, PanelRightOpen, Redo2, Share2, Undo2 } from 'lucide-react'
+import { ArrowLeft, Check, Download, FolderPlus, PanelRightOpen, Redo2, Share2, Undo2 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
+import { KairoLogo } from '@/components/KairoLogo'
 import {
   ToolSidebar,
   LibraryDrawer,
@@ -141,7 +142,7 @@ function EditorView({ roomId }: { roomId: string }) {
           <div className="h-4 w-px bg-hairline" />
           <div className="brand">
             <span className="brand-mark">
-              <Aperture size={18} />
+              <KairoLogo size={18} />
             </span>
             <span>Kairo</span>
           </div>

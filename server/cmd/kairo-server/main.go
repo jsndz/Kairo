@@ -37,7 +37,7 @@ func run(logger *slog.Logger) error {
 		return fmt.Errorf("invalid KAIRO_MAX_UPLOAD_BYTES")
 	}
 
-	tls, err := strconv.ParseBool(env("MINIO_TLS", "false"))
+	publicTLS, err := strconv.ParseBool(env("MINIO_TLS", "false"))
 	if err != nil {
 		return fmt.Errorf("invalid MINIO_TLS: %w", err)
 	}
@@ -49,13 +49,23 @@ func run(logger *slog.Logger) error {
 	}
 
 	endpoint := env("MINIO_ENDPOINT", "127.0.0.1:9000")
+	publicEndpoint := env("MINIO_PUBLIC_ENDPOINT", endpoint)
+	internalTLS := publicTLS && endpoint == publicEndpoint
+	if rawInternalTLS := env("MINIO_INTERNAL_TLS", ""); rawInternalTLS != "" {
+		internalTLS, err = strconv.ParseBool(rawInternalTLS)
+		if err != nil {
+			return fmt.Errorf("invalid MINIO_INTERNAL_TLS: %w", err)
+		}
+	}
+
 	store, err := minio.New(
 		endpoint,
-		env("MINIO_PUBLIC_ENDPOINT", endpoint),
+		publicEndpoint,
 		minioUser,
 		minioPass,
 		env("MINIO_BUCKET", "kairo-media"),
-		tls,
+		internalTLS,
+		publicTLS,
 	)
 	if err != nil {
 		return err
