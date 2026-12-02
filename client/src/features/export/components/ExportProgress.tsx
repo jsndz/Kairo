@@ -1,4 +1,4 @@
-import { Loader2, X, Clock, Info, Zap, Cpu } from 'lucide-react'
+import { Loader2, X, Clock, Info, Cpu } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { useExportStore } from '../state/useExportStore.ts'
 import type { ExportJob } from '../domain/types.ts'
@@ -25,8 +25,6 @@ export function ExportProgress({ job }: Props) {
       >
         {isQueued ? (
           <Clock size={32} className="text-accent-twilight animate-pulse" />
-        ) : isClient && job.accelerationMode === 'hardware' ? (
-          <Zap size={32} className="text-accent-breeze animate-pulse" />
         ) : isClient && job.accelerationMode === 'software' ? (
           <Cpu size={32} className="text-accent-sunset-soft animate-pulse" />
         ) : (
@@ -50,17 +48,7 @@ export function ExportProgress({ job }: Props) {
           {isQueued
             ? 'Your job is registered and will begin processing sequentially on the server.'
             : isClient
-              ? (() => {
-                  const compLabel =
-                    job.compositorBackend === 'webgpu'
-                      ? 'WebGPU (GPU)'
-                      : job.compositorBackend === 'webgl2'
-                        ? 'WebGL2 (GPU)'
-                        : '2D Canvas (CPU)'
-                  const encLabel =
-                    job.accelerationMode === 'hardware' ? 'Hardware GPU' : 'Software CPU'
-                  return `Compositing with ${compLabel} and encoding H.264 with ${encLabel} (WebCodecs).`
-                })()
+              ? 'Compositing with 2D Canvas (CPU) and encoding H.264 with Software CPU (WebCodecs).'
               : 'Compositing video tracks, mixing audio, and encoding H.264 / AAC MP4.'}
         </p>
       </div>

@@ -1,21 +1,23 @@
-import { useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
+import { memo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
 import { RotateCw } from 'lucide-react'
 import type { Clip } from '../../state/model.ts'
 import { useEditor } from '../../state/store.ts'
+import { usePlaybackFrame, type Playback } from '../../state/playback.ts'
 
 const SNAP_ANGLES = [-360, -315, -270, -225, -180, -135, -90, -45, 0, 45, 90, 135, 180, 225, 270, 315, 360]
 
-export function PreviewOverlay({
+export const PreviewOverlay = memo(function PreviewOverlay({
   clips,
-  currentFrame,
+  player,
   compositionWidth,
   compositionHeight,
 }: {
   clips: Clip[]
-  currentFrame: number
+  player: Playback
   compositionWidth: number
   compositionHeight: number
 }) {
+  const currentFrame = usePlaybackFrame(player)
   const selected = useEditor(state => state.selected)
   const select = useEditor(state => state.select)
   const dispatch = useEditor(state => state.dispatch)
@@ -366,4 +368,4 @@ export function PreviewOverlay({
       )}
     </div>
   )
-}
+})

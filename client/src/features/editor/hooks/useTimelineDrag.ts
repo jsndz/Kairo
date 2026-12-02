@@ -26,14 +26,14 @@ export function useTimelineDrag({
   clips,
   tracks,
   scale,
-  playheadFrame,
+  getPlayheadFrame,
   scrollContainerRef,
   onMoveClip,
 }: {
   clips: Clip[]
   tracks: Track[]
   scale: number
-  playheadFrame: number
+  getPlayheadFrame: () => number
   scrollContainerRef?: React.RefObject<HTMLDivElement | null>
   onMoveClip: (clipId: string, trackId: string, at: number) => void
 }) {
@@ -98,7 +98,7 @@ export function useTimelineDrag({
     let guideFrame: number | null = null
 
     if (snapEnabled) {
-      const snapPoints = collectSnapPoints(clips, exclude, playheadFrame, project.markers)
+      const snapPoints = collectSnapPoints(clips, exclude, getPlayheadFrame(), project.markers)
       const threshold = Math.max(1, Math.round(8 / scale))
       const snapped = findSnapFrame(rawAt, clip.length, snapPoints, threshold)
       at = snapped.frame

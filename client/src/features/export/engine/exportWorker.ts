@@ -1,5 +1,5 @@
 import type { Clip, Media, Track } from '../../editor/state/model.ts'
-import type { ExportSettings, GpuPreference } from '../domain/types.ts'
+import type { ExportSettings } from '../domain/types.ts'
 import { executeVideoExportPipeline, type SerializedAudioChunk } from './clientExporter.ts'
 
 type StartMessage = {
@@ -11,8 +11,6 @@ type StartMessage = {
     media: Media[]
     projectWidth: number
     projectHeight: number
-    useGpu: boolean
-    gpuPreference: GpuPreference
     audioMuxerCodec: 'aac' | 'opus' | null
     audioChunks: SerializedAudioChunk[]
   }

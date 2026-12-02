@@ -4,7 +4,7 @@ import { Maximize, Pause, Play, SkipBack, SkipForward, Volume2, VolumeX } from '
 import { Button } from '@/components/ui/button'
 import { duration, FPS } from '../../state/model.ts'
 import { useEditor } from '../../state/store.ts'
-import { usePlaybackFrame, type Playback } from '../../state/playback.ts'
+import { type Playback } from '../../state/playback.ts'
 import { Composition, type PreviewInput } from './Composition.tsx'
 import { PreviewOverlay } from './PreviewOverlay.tsx'
 import { TimeDisplay } from './TimeDisplay.tsx'
@@ -19,7 +19,6 @@ export const Preview = memo(function Preview({
   const [playing, setPlaying] = useState(false)
   const [muted, setMuted] = useState(false)
   const [previewZoom, setPreviewZoom] = useState<'fit' | 0.5 | 1 | 1.5>('fit')
-  const currentFrame = usePlaybackFrame(player)
   const projectWidth = useEditor(state => state.project.width || 1280)
   const projectHeight = useEditor(state => state.project.height || 720)
   const useProxyMedia = useEditor(state => state.useProxyMedia)
@@ -126,7 +125,7 @@ export const Preview = memo(function Preview({
           </div>
           <PreviewOverlay
             clips={clips}
-            currentFrame={currentFrame}
+            player={player}
             compositionWidth={projectWidth}
             compositionHeight={projectHeight}
           />

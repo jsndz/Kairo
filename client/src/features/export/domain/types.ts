@@ -4,7 +4,7 @@ export type Quality = 'standard' | 'high'
 export type Format = 'mp4'
 export type Method = 'server' | 'local'
 
-export type AccelerationMode = 'checking' | 'hardware' | 'software' | 'unsupported'
+export type AccelerationMode = 'checking' | 'software' | 'unsupported'
 
 export type ExportSettings = {
   format: Format
@@ -52,15 +52,13 @@ export const DEFAULT_EXPORT_SETTINGS: ExportSettings = {
   method: 'server',
 }
 
-export type CompositorBackend = 'webgpu' | 'webgl2' | 'canvas2d'
-export type GpuPreference = 'auto' | 'webgpu' | 'webgl2'
+export type CompositorBackend = 'canvas2d'
 
 export type ClientExportProgress = {
   frame: number
   totalFrames: number
   percent: number
   stage: 'preparing' | 'audio' | 'rendering' | 'muxing' | 'completed'
-  gpuActive?: boolean
   compositorBackend?: CompositorBackend
-  encoderMode?: 'hardware' | 'software'
+  encoderMode?: 'software'
 }

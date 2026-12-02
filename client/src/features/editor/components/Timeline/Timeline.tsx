@@ -23,7 +23,7 @@ import { Button } from '@/components/ui/button'
 import { duration, type Clip, type Media, type TextOverlay } from '../../state/model.ts'
 import { useEditor } from '../../state/store.ts'
 import { projectSocket } from '../../api/ws.ts'
-import { usePlaybackFrame, type Playback } from '../../state/playback.ts'
+import { type Playback } from '../../state/playback.ts'
 import { useTimelineScale } from '../../hooks/useTimelineScale.ts'
 import { useTimelineDrag } from '../../hooks/useTimelineDrag.ts'
 import { useTimelinePresence } from '../../hooks/useTimelinePresence.ts'
@@ -34,6 +34,47 @@ import { Ruler } from './Ruler.tsx'
 import { Playhead } from './Playhead.tsx'
 import { TimelineClip } from './TimelineClip.tsx'
 import { ClipContextMenu } from './ClipContextMenu.tsx'
+
+const PeerOverlay = memo(function PeerOverlay({ scale, maxFrame }: { scale: number; maxFrame: number }) {
+  const peerPresence = useEditor(state => state.peerPresence)
+  if (!peerPresence) return null
+  return (
+    <>
+      {peerPresence.playhead !== undefined && (
+        <div
+          className="peer-playhead"
+          style={{ left: Math.min(peerPresence.playhead, maxFrame) * scale }}
+          title="Peer playhead"
+        />
+      )}
+      {peerPresence.cursor && (
+        <div
+          className="peer-cursor"
+          style={{
+            transform: `translate(${peerPresence.cursor.x}px, ${peerPresence.cursor.y}px)`,
+          }}
+          aria-hidden="true"
+        >
+          <svg
+            width="18"
+            height="18"
+            viewBox="0 0 24 24"
+            fill="none"
+            className="peer-cursor-pointer"
+          >
+            <path
+              d="M5.65376 12.3673H5.46026L5.31717 12.4976L0.500002 16.8829L0.500002 1.19841L11.7841 12.3673H5.65376Z"
+              fill="var(--accent-twilight)"
+              stroke="var(--canvas)"
+              strokeWidth="1.2"
+            />
+          </svg>
+          <span className="peer-cursor-tag">Peer</span>
+        </div>
+      )}
+    </>
+  )
+})
 
 export const Timeline = memo(function Timeline({
   media,
@@ -62,21 +103,20 @@ export const Timeline = memo(function Timeline({
   const select = useEditor(state => state.select)
   const selectIds = useEditor(state => state.selectIds)
   const dragFeedback = useEditor(state => state.dragFeedback)
-  const peerPresence = useEditor(state => state.peerPresence)
+  const peerPresence = useEditor(state => Boolean(state.peerPresence))
   const proposeConsensus = useEditor(state => state.proposeConsensus)
-  const currentFrame = usePlaybackFrame(player)
   const scrollRef = useRef<HTMLDivElement>(null)
   const contentRef = useRef<HTMLDivElement>(null)
   const srtInputRef = useRef<HTMLInputElement>(null)
   const didInitialFitRef = useRef(false)
-  const [contextMenu, setContextMenu] = useState<{ clip: Clip; x: number; y: number } | null>(null)
+  const [contextMenu, setContextMenu] = useState<{ clip: Clip; x: number; y: number; playheadFrame: number } | null>(null)
   const [trackHeights, setTrackHeights] = useState<Record<string, number>>({})
   const [renamingTrackId, setRenamingTrackId] = useState<string | null>(null)
   const [trackNameDraft, setTrackNameDraft] = useState('')
   const [draggingTrackId, setDraggingTrackId] = useState<string | null>(null)
   const [marquee, setMarquee] = useState<MarqueeRect | null>(null)
 
-  useTimelinePresence(currentFrame, selected)
+  useTimelinePresence(player, selected)
 
   const { zoom, setZoom, zoomIn, zoomOut, scale, extent, ticks } = useTimelineScale(project.clips)
   const tickStep = useMemo(() => calculateTickStep(extent, scale), [extent, scale])
@@ -94,7 +134,7 @@ export const Timeline = memo(function Timeline({
     clips: project.clips,
     tracks: project.tracks,
     scale,
-    playheadFrame: currentFrame,
+    getPlayheadFrame: () => player.current?.getCurrentFrame() ?? 0,
     scrollContainerRef: scrollRef,
     onMoveClip: (clipId, trackId, at) => {
       void dispatch({ type: 'move', clipId, trackId, at })
@@ -591,7 +631,9 @@ export const Timeline = memo(function Timeline({
                           asset={asset}
                           source={sources.get(clip.mediaId)}
                           scale={scale}
-                          onContextMenu={(c, x, y) => setContextMenu({ clip: c, x, y })}
+                          onContextMenu={(c, x, y) =>
+                            setContextMenu({ clip: c, x, y, playheadFrame: player.current?.getCurrentFrame() ?? 0 })
+                          }
                         />
                       )
                     })}
@@ -633,38 +675,7 @@ export const Timeline = memo(function Timeline({
                 aria-hidden="true"
               />
             )}
-            {peerPresence?.playhead !== undefined && (
-              <div
-                className="peer-playhead"
-                style={{ left: Math.min(peerPresence.playhead, duration(project.clips) - 1) * scale }}
-                title="Peer playhead"
-              />
-            )}
-            {peerPresence?.cursor && (
-              <div
-                className="peer-cursor"
-                style={{
-                  transform: `translate(${peerPresence.cursor.x}px, ${peerPresence.cursor.y}px)`,
-                }}
-                aria-hidden="true"
-              >
-                <svg
-                  width="18"
-                  height="18"
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  className="peer-cursor-pointer"
-                >
-                  <path
-                    d="M5.65376 12.3673H5.46026L5.31717 12.4976L0.500002 16.8829L0.500002 1.19841L11.7841 12.3673H5.65376Z"
-                    fill="var(--accent-twilight)"
-                    stroke="var(--canvas)"
-                    strokeWidth="1.2"
-                  />
-                </svg>
-                <span className="peer-cursor-tag">Peer</span>
-              </div>
-            )}
+            <PeerOverlay scale={scale} maxFrame={duration(project.clips) - 1} />
           </div>
         </div>
       </div>
@@ -673,7 +684,7 @@ export const Timeline = memo(function Timeline({
           clip={contextMenu.clip}
           x={contextMenu.x}
           y={contextMenu.y}
-          playheadFrame={currentFrame}
+          playheadFrame={contextMenu.playheadFrame}
           onClose={() => setContextMenu(null)}
         />
       )}

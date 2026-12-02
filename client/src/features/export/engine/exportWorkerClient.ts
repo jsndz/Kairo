@@ -1,5 +1,5 @@
 import type { Clip, Media, Track } from '../../editor/state/model.ts'
-import type { ClientExportProgress, ExportSettings, GpuPreference } from '../domain/types.ts'
+import type { ClientExportProgress, ExportSettings } from '../domain/types.ts'
 
 export type SerializedAudioChunk = {
   data: Uint8Array
@@ -16,8 +16,6 @@ export function runExportInWorker(params: {
   media: Media[]
   projectWidth: number
   projectHeight: number
-  useGpu: boolean
-  gpuPreference: GpuPreference
   audioMuxerCodec: 'aac' | 'opus' | null
   audioChunks: SerializedAudioChunk[]
   onProgress: (progress: ClientExportProgress) => void
@@ -98,8 +96,6 @@ export function runExportInWorker(params: {
         media: params.media,
         projectWidth: params.projectWidth,
         projectHeight: params.projectHeight,
-        useGpu: params.useGpu,
-        gpuPreference: params.gpuPreference,
         audioMuxerCodec: params.audioMuxerCodec,
         audioChunks: params.audioChunks,
       },

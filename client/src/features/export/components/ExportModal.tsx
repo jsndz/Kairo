@@ -1,6 +1,4 @@
-import type { PropsWithChildren } from 'react'
 import { Film } from 'lucide-react'
-import { Dialog } from 'radix-ui'
 import { WorkspaceDialog } from '@/components/ui/workspace-dialog'
 import { useExportStore } from '../state/useExportStore.ts'
 import { ExportSettingsForm } from './ExportSettingsForm.tsx'
@@ -17,18 +15,6 @@ type Props = {
   clips?: Clip[]
   tracks?: Track[]
   media?: Media[]
-}
-
-export function ExportDialogProvider({ children }: PropsWithChildren) {
-  const open = useExportStore(state => state.isOpen)
-  const openModal = useExportStore(state => state.openModal)
-  const closeModal = useExportStore(state => state.closeModal)
-
-  return (
-    <Dialog.Root open={open} onOpenChange={nextOpen => nextOpen ? openModal() : closeModal()}>
-      {children}
-    </Dialog.Root>
-  )
 }
 
 export function ExportModal({

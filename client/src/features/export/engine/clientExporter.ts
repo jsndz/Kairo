@@ -2,17 +2,15 @@ import { Muxer, ArrayBufferTarget } from 'mp4-muxer'
 import { FPS, type Clip, type Media, type Track } from '../../editor/state/model.ts'
 import { orderCompositionClips } from '../../editor/domain/timeline/composition.ts'
 import { evaluateKeyframes } from '../../editor/domain/timeline/keyframes.ts'
-import type { ClientExportProgress, ExportSettings, GpuPreference } from '../domain/types.ts'
+import type { ClientExportProgress, ExportSettings } from '../domain/types.ts'
 import {
   BITRATE_PRESETS,
   calculateLetterbox,
   isClipActiveAtFrame,
   RESOLUTION_DIMENSIONS,
 } from './compositor.ts'
-import { detectVideoAcceleration, isLinuxBrowser } from './hardware.ts'
+import { detectVideoAcceleration } from './hardware.ts'
 import { detectSupportedAudioCodec, renderAndEncodeAudio } from './audioPipeline.ts'
-import { WebGPUCompositor } from './webgpuCompositor.ts'
-import { WebGL2Compositor } from './webgl2Compositor.ts'
 import { Mp4FrameDecoder } from './mp4FrameDecoder.ts'
 import { computeTransitionState, drawTextOverlay, drawVisualClip2D } from './canvas2dRenderer.ts'
 import { runExportInWorker, type SerializedAudioChunk } from './exportWorkerClient.ts'
@@ -26,8 +24,6 @@ export type ClientExportParams = {
   media: Media[]
   projectWidth?: number
   projectHeight?: number
-  useGpu?: boolean
-  gpuPreference?: GpuPreference
   onProgress: (progress: ClientExportProgress) => void
   signal?: AbortSignal
 }
@@ -44,8 +40,6 @@ export type VideoExportCoreParams = {
   media: Media[]
   projectWidth?: number
   projectHeight?: number
-  useGpu?: boolean
-  gpuPreference?: GpuPreference
   audioMuxerCodec: 'aac' | 'opus' | null
   audioChunks: SerializedAudioChunk[]
   allowMainThreadMedia: boolean
@@ -135,8 +129,6 @@ export async function executeVideoExportPipeline({
   media,
   projectWidth = 1280,
   projectHeight = 720,
-  useGpu = false,
-  gpuPreference = 'auto',
   audioMuxerCodec,
   audioChunks,
   allowMainThreadMedia,
@@ -149,7 +141,7 @@ export async function executeVideoExportPipeline({
   const maxProjectFrame = clips.reduce((acc, c) => Math.max(acc, c.at + c.length), 1)
   const totalFrames = Math.max(1, Math.ceil((maxProjectFrame * fps) / FPS))
 
-  const hardwareProbe = await detectVideoAcceleration(width, height, fps, useGpu)
+  const hardwareProbe = await detectVideoAcceleration(width, height, fps)
   if (hardwareProbe.mode === 'unsupported') {
     throw new Error(
       hardwareProbe.error || 'Your browser does not support WebCodecs H.264 video encoding.',
@@ -218,37 +210,21 @@ export async function executeVideoExportPipeline({
     height,
     bitrate,
     framerate: fps,
-    hardwareAcceleration: hardwareProbe.mode === 'hardware' ? 'prefer-hardware' : 'prefer-software',
+    hardwareAcceleration: 'prefer-software',
     avc: { format: 'avc' },
   })
 
-  const preferWebGL2First = isLinuxBrowser() && gpuPreference === 'auto'
-  let webgpu: WebGPUCompositor | null = null
-  let webgl2: WebGL2Compositor | null = null
-  if (useGpu) {
-    if (preferWebGL2First) {
-      webgl2 = WebGL2Compositor.create(width, height)
-      if (!webgl2) webgpu = await WebGPUCompositor.create(width, height)
-    } else {
-      if (gpuPreference !== 'webgl2') webgpu = await WebGPUCompositor.create(width, height)
-      if (!webgpu && gpuPreference !== 'webgpu') webgl2 = WebGL2Compositor.create(width, height)
-    }
-  }
-
-  let gpuCompositor: WebGPUCompositor | WebGL2Compositor | null = webgpu ?? webgl2
-  let compositorBackend: 'webgpu' | 'webgl2' | 'canvas2d' = webgpu ? 'webgpu' : webgl2 ? 'webgl2' : 'canvas2d'
-  let gpuActive = gpuCompositor !== null
-  const encoderMode = hardwareProbe.mode === 'hardware' ? 'hardware' : 'software'
+  const compositorBackend = 'canvas2d' as const
+  const encoderMode = 'software' as const
   const canvas =
     typeof OffscreenCanvas !== 'undefined'
       ? new OffscreenCanvas(width, height)
       : Object.assign(document.createElement('canvas'), { width, height })
-  const ctx = canvas.getContext('2d', { alpha: gpuCompositor !== null }) as
+  const ctx = canvas.getContext('2d', { alpha: false }) as
     | CanvasRenderingContext2D
     | OffscreenCanvasRenderingContext2D
     | null
   if (!ctx) {
-    gpuCompositor?.dispose()
     throw new Error('Failed to create 2D canvas rendering context.')
   }
 
@@ -268,12 +244,8 @@ export async function executeVideoExportPipeline({
 
       const projectFrame = (frameIndex * FPS) / fps
 
-      if (gpuCompositor) {
-        gpuCompositor.beginFrame()
-      } else {
-        ctx.fillStyle = '#050607'
-        ctx.fillRect(0, 0, width, height)
-      }
+      ctx.fillStyle = '#050607'
+      ctx.fillRect(0, 0, width, height)
 
       for (const { clip, asset } of orderedLayers) {
         if (!isClipActiveAtFrame(clip.at, clip.length, projectFrame)) continue
@@ -318,152 +290,35 @@ export async function executeVideoExportPipeline({
         }
 
         const rect = computeClipRect(clip, width, height, srcW, srcH)
-
-        if (gpuCompositor) {
-          const drawParams = {
-            centerX: width / 2 + (x * width) / projectWidth + trans.extraTranslateX,
-            centerY: height / 2 + (y * height) / projectHeight,
-            quadW: rect.dWidth * scale,
-            quadH: rect.dHeight * scale,
-            rotationRad: (rotation * Math.PI) / 180,
-            opacity,
-            brightnessMul: trans.brightnessMul,
-            color: clip.color,
-            clipLeft: Math.max(clip.crop?.left ?? 0, trans.wipeLeftRatio),
-            clipRight: Math.min(1 - (clip.crop?.right ?? 0), 1 - trans.wipeRightRatio),
-            clipTop: clip.crop?.top ?? 0,
-            clipBottom: 1 - (clip.crop?.bottom ?? 0),
-          }
-          if (asset.kind === 'video' && activeVideo) {
-            gpuCompositor.drawVideo(activeVideo, drawParams)
-          } else if (asset.kind === 'image' && element && !('videoWidth' in element)) {
-            gpuCompositor.drawImage(asset.id, element, drawParams)
-          }
-        } else {
-          const drawSrc = activeVideo ?? element
-          if (drawSrc) {
-            drawVisualClip2D(
-              ctx,
-              drawSrc,
-              clip,
-              trans,
-              rect,
-              { x, y, scale, rotation, opacity },
-              width,
-              height,
-              projectWidth,
-              projectHeight,
-            )
-          }
-        }
-      }
-
-      const activeTextClips = clips.filter(
-        c => (c.kind === 'text' || c.kind === 'subtitle') && isClipActiveAtFrame(c.at, c.length, projectFrame),
-      )
-      if (activeTextClips.length > 0) {
-        if (gpuCompositor) ctx.clearRect(0, 0, width, height)
-        for (const clip of activeTextClips) {
-          drawTextOverlay(ctx, clip, projectFrame - clip.at, width, height, projectWidth, projectHeight)
-        }
-        if (gpuCompositor) {
-          gpuCompositor.drawOverlayCanvas(canvas, {
-            centerX: width / 2,
-            centerY: height / 2,
-            quadW: width,
-            quadH: height,
-            rotationRad: 0,
-            opacity: 1,
-            brightnessMul: 1,
-            clipLeft: 0,
-            clipRight: 1,
-            clipTop: 0,
-            clipBottom: 1,
-          })
-        }
-      }
-
-      if (gpuCompositor) {
-        gpuCompositor.endFrame()
-        if (webgpu) await webgpu.sync()
-      }
-
-      const timestampUs = frameIndex * frameDurationUs
-      let videoFrame: VideoFrame
-      try {
-        if (gpuCompositor?.isLost()) throw new Error('GPU compositor device lost')
-        const sourceCanvas = gpuCompositor ? gpuCompositor.getCanvas() : canvas
-        videoFrame = new VideoFrame(sourceCanvas, {
-          timestamp: timestampUs,
-          duration: frameDurationUs,
-        })
-      } catch {
-        const wasWebGPU = webgpu !== null
-        gpuCompositor?.dispose()
-        webgpu = null
-        webgl2 = null
-        gpuCompositor = null
-        if (wasWebGPU && gpuPreference !== 'webgpu') {
-          webgl2 = WebGL2Compositor.create(width, height)
-          if (webgl2) {
-            gpuCompositor = webgl2
-            compositorBackend = 'webgl2'
-            gpuActive = true
-          }
-        }
-        if (!gpuCompositor) {
-          compositorBackend = 'canvas2d'
-          gpuActive = false
-        }
-        ctx.fillStyle = '#050607'
-        ctx.fillRect(0, 0, width, height)
-        for (const { clip, asset } of orderedLayers) {
-          if (!isClipActiveAtFrame(clip.at, clip.length, projectFrame)) continue
-          const localFrame = projectFrame - clip.at
-          const trans = computeTransitionState(clip, localFrame, width)
-          const baseOpacity = evaluateKeyframes(clip.keyframes?.opacity, localFrame, clip.opacity ?? 1)
-          const opacity = Math.max(0, Math.min(1, baseOpacity * trans.opacityMul))
-          if (opacity <= 0) continue
-
-          const mp4Dec = mp4Decoders.get(asset.id)
-          const el = visualElements.get(asset.id)
-          let drawSrc: HTMLVideoElement | HTMLImageElement | ImageBitmap | VideoFrame | undefined = el
-          let srcW = 0
-          let srcH = 0
-          if (asset.kind === 'video' && mp4Dec) {
-            const speed = clip.speed && clip.speed > 0 ? clip.speed : 1
-            const decoded = await mp4Dec.getFrameAt(Math.max(0, (localFrame * speed + clip.offset) / FPS))
-            if (decoded) {
-              drawSrc = decoded
-              srcW = decoded.displayWidth || mp4Dec.width
-              srcH = decoded.displayHeight || mp4Dec.height
-            }
-          } else if (typeof HTMLVideoElement !== 'undefined' && el instanceof HTMLVideoElement) {
-            srcW = el.videoWidth
-            srcH = el.videoHeight
-          } else if (el) {
-            srcW = 'naturalWidth' in el ? el.naturalWidth : (el as ImageBitmap).width
-            srcH = 'naturalHeight' in el ? el.naturalHeight : (el as ImageBitmap).height
-          }
-          if (!drawSrc) continue
+        const drawSrc = activeVideo ?? element
+        if (drawSrc) {
           drawVisualClip2D(
             ctx,
             drawSrc,
             clip,
             trans,
-            computeClipRect(clip, width, height, srcW, srcH),
-            { x: 0, y: 0, scale: 1, rotation: 0, opacity },
+            rect,
+            { x, y, scale, rotation, opacity },
             width,
             height,
             projectWidth,
             projectHeight,
           )
         }
-        for (const clip of activeTextClips) {
-          drawTextOverlay(ctx, clip, projectFrame - clip.at, width, height, projectWidth, projectHeight)
-        }
-        videoFrame = new VideoFrame(canvas, { timestamp: timestampUs, duration: frameDurationUs })
       }
+
+      const activeTextClips = clips.filter(
+        c => (c.kind === 'text' || c.kind === 'subtitle') && isClipActiveAtFrame(c.at, c.length, projectFrame),
+      )
+      for (const clip of activeTextClips) {
+        drawTextOverlay(ctx, clip, projectFrame - clip.at, width, height, projectWidth, projectHeight)
+      }
+
+      const timestampUs = frameIndex * frameDurationUs
+      const videoFrame = new VideoFrame(canvas, {
+        timestamp: timestampUs,
+        duration: frameDurationUs,
+      })
 
       videoEncoder.encode(videoFrame, { keyFrame: frameIndex % (fps * 2) === 0 })
       videoFrame.close()
@@ -488,7 +343,6 @@ export async function executeVideoExportPipeline({
           totalFrames,
           percent,
           stage: 'rendering',
-          gpuActive,
           compositorBackend,
           encoderMode,
         })
@@ -499,7 +353,6 @@ export async function executeVideoExportPipeline({
     await videoEncoder.flush()
     videoEncoder.close()
   } finally {
-    gpuCompositor?.dispose()
     for (const dec of mp4Decoders.values()) dec.dispose()
     mp4Decoders.clear()
   }
@@ -520,8 +373,6 @@ export async function runClientExport({
   media,
   projectWidth = 1280,
   projectHeight = 720,
-  useGpu = false,
-  gpuPreference = 'auto',
   onProgress,
   signal,
 }: ClientExportParams): Promise<ClientExportResult> {
@@ -596,8 +447,6 @@ export async function runClientExport({
         media: resolvedMedia,
         projectWidth,
         projectHeight,
-        useGpu,
-        gpuPreference,
         audioMuxerCodec: supportedAudioCodec?.muxerCodec ?? null,
         audioChunks,
         onProgress,
@@ -617,8 +466,6 @@ export async function runClientExport({
       media: resolvedMedia,
       projectWidth,
       projectHeight,
-      useGpu,
-      gpuPreference,
       audioMuxerCodec: supportedAudioCodec?.muxerCodec ?? null,
       audioChunks,
       allowMainThreadMedia: true,

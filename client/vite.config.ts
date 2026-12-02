@@ -78,4 +78,27 @@ export default defineConfig({
       "@": path.resolve(import.meta.dirname, "./src"),
     },
   },
+  build: {
+    rollupOptions: {
+      output: {
+        manualChunks(id) {
+          if (id.includes('node_modules/remotion') || id.includes('node_modules/@remotion')) {
+            return 'vendor-remotion'
+          }
+          if (id.includes('node_modules/wavesurfer.js')) {
+            return 'vendor-wavesurfer'
+          }
+          if (id.includes('node_modules/gsap') || id.includes('node_modules/@gsap')) {
+            return 'vendor-gsap'
+          }
+          if (id.includes('node_modules/radix-ui') || id.includes('node_modules/@radix-ui')) {
+            return 'vendor-radix'
+          }
+          if (id.includes('node_modules/@dnd-kit')) {
+            return 'vendor-dndkit'
+          }
+        },
+      },
+    },
+  },
 })
