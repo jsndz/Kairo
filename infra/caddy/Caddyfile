@@ -1,4 +1,4 @@
-{$KAIRO_DOMAIN} {
+{$CADDY_ADDRESS} {
 	encode zstd gzip
 
 	@minio path /{$MINIO_BUCKET:kairo-media} /{$MINIO_BUCKET:kairo-media}/*

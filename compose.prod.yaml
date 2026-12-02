@@ -6,6 +6,7 @@ services:
       - kairo
       - minio
     environment:
+      CADDY_ADDRESS: ${CADDY_ADDRESS:-${KAIRO_DOMAIN}}
       KAIRO_DOMAIN: ${KAIRO_DOMAIN:?Set KAIRO_DOMAIN in .env.production}
       MINIO_BUCKET: ${MINIO_BUCKET:-kairo-media}
     ports:

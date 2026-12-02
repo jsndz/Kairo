@@ -9,7 +9,7 @@ RUN npm ci
 COPY client/ ./
 RUN npm run build
 
-FROM golang:1.25-alpine AS server-builder
+FROM golang:1.27-alpine AS server-builder
 WORKDIR /app/server
 COPY server/go.mod server/go.sum ./
 RUN go mod download

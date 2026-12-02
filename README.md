@@ -11,37 +11,42 @@ Kairo coordinates two editors using a lightweight hybrid architecture: live coor
 ```mermaid
 flowchart TD
     subgraph Clients["Collaborative Clients (Up to 2 Peers)"]
-        U1["Editor 1 (Browser)"]
-        U2["Editor 2 (Browser)"]
+        U1["Editor 1 (Browser + Local CPU Export)"]
+        U2["Editor 2 (Browser + Local CPU Export)"]
     end
 
+    Proxy["Caddy Reverse Proxy (HTTPS / Routing)"]
+
     subgraph Server["Go Backend (kairo-server)"]
-        WS["WebSocket Hub<br/>(Presence, Clip Locks, Consensus)"]
-        REST["REST API<br/>(Asset Registration, Upload Pre-sign)"]
-        Engine["Timeline Engine<br/>(Validation, History & Invariants)"]
+        WS["WebSocket Hub (Presence, Clip Locks, Consensus)"]
+        REST["REST API (Projects, Assets, Pre-sign, Export)"]
+        Engine["Timeline Engine (Validation, History, Invariants)"]
+        FFmpeg["Export Workers (FFmpeg MP4 Render)"]
     end
 
     subgraph Storage["Persistence Layer"]
-        WAL[("Write-Ahead Log<br/>operations.jsonl")]
-        Catalog[("Project Catalog<br/>metadata.json")]
-        MinIO[("MinIO S3<br/>Raw Video & Audio Files")]
+        SQLite[("SQLite (Projects, Operations Log, Export Jobs)")]
+        MinIO[("MinIO S3 (Raw Video & Audio Files)")]
+        Exports[("Export Files (Rendered MP4s)")]
     end
 
-    U1 <-->|"WebSockets (Live edits, locks, presence)"| WS
-    U2 <-->|"WebSockets (Live edits, locks, presence)"| WS
+    U1 <-->|"WebSockets & REST"| Proxy
+    U2 <-->|"WebSockets & REST"| Proxy
+    U1 -.->|"Direct S3 Upload & Streaming"| Proxy
+    U2 -.->|"Direct S3 Upload & Streaming"| Proxy
 
-    U1 -->|"REST (Register assets)"| REST
-    U2 -->|"REST (Register assets)"| REST
-
-    U1 -.->|"Direct Upload & Streaming"| MinIO
-    U2 -.->|"Direct Upload & Streaming"| MinIO
+    Proxy --> WS
+    Proxy --> REST
+    Proxy --> MinIO
 
     WS --> Engine
     REST --> Engine
+    REST --> FFmpeg
 
-    Engine -->|"Append edits (WAL)"| WAL
-    Engine -->|"Save metadata"| Catalog
-    REST -->|"Verify upload attempts"| MinIO
+    Engine -->|"Persist state & history"| SQLite
+    REST -->|"Verify uploads"| MinIO
+    FFmpeg -->|"Read media"| MinIO
+    FFmpeg -->|"Write MP4"| Exports
 ```
 
 ### How It Works (In Simple Words)
@@ -59,7 +64,10 @@ flowchart TD
 ## Codebase Structure
 
 - **Backend (`server/`)**: Built with **Hexagonal Architecture (Ports & Adapters)**. Core domain rules (`domain/`) and application logic (`app/`) are isolated from HTTP/WebSocket transports and MinIO/JSONL storage through clean Go interfaces (`ports/`).
-- **Frontend (`client/src/features/editor/`)**: Built with a **Domain-Hook-View** pattern. Pure timeline math and calculations (`domain/`) have zero React/DOM dependencies, controller hooks (`hooks/`) manage event listeners, and thin TSX components (`components/`) render the Remotion player and UI.
+- **Frontend (`client/src/`)**:
+  - **Editor (`features/editor/`)**: Built with a **Domain-Hook-View** pattern. Pure timeline math (`domain/`) has zero React/DOM dependencies, controller hooks (`hooks/`) manage event listeners and presence, and memoized TSX components (`components/`) isolate high-frequency playback and peer-presence updates from the timeline and preview shells.
+  - **Export (`features/export/`)**: Supports both server-side rendering and CPU-only in-browser MP4 export via a dedicated Web Worker (`OffscreenCanvas` 2D compositing + WebCodecs software H.264 encoding + `mp4-muxer`).
+  - **Code Splitting**: Routes (`LandingPage`, `Lobby`, `EditorView`) and `ExportModal` are lazy-loaded, with heavy vendor dependencies (`remotion`, `wavesurfer.js`, `gsap`, `radix-ui`, `@dnd-kit`) split into dedicated chunks.
 
 ---
 
